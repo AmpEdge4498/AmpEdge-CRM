@@ -1,4 +1,5 @@
-const { DEAL_STAGES } = require('../db');
+const { DEAL_STAGES, logSecurityEvent } = require('../db');
+const { getClientIp, sanitizeSafeUrl } = require('../security');
 const { sendJson, sendError, readJsonBody, cleanStr, rowsToCsv } = require('../utils');
 
 const EXPORTABLE_ENTITIES = {
@@ -71,10 +72,18 @@ async function handleSettingsRoutes(ctx) {
       upsert.run('crm_title', cleanStr(body.crm_title, 80) || 'AmpEdge CRM');
     }
     if (body.subdomain_url !== undefined) {
-      upsert.run('subdomain_url', cleanStr(body.subdomain_url, 240));
+      const safeSub = sanitizeSafeUrl(body.subdomain_url, false);
+      if (body.subdomain_url && !safeSub) {
+        return sendError(res, 400, 'Subdomain URL must start with http:// or https://');
+      }
+      upsert.run('subdomain_url', cleanStr(safeSub, 240));
     }
     if (body.logo_url !== undefined) {
-      upsert.run('logo_url', cleanStr(body.logo_url, 300));
+      const safeLogo = sanitizeSafeUrl(body.logo_url, true);
+      if (body.logo_url && !safeLogo) {
+        return sendError(res, 400, 'Logo URL must be a relative /assets path or http(s) URL');
+      }
+      upsert.run('logo_url', cleanStr(safeLogo, 300));
     }
     if (body.currency_symbol !== undefined) {
       upsert.run('currency_symbol', cleanStr(body.currency_symbol, 8) || '₹');
@@ -90,6 +99,13 @@ async function handleSettingsRoutes(ctx) {
     if (!cfg) return sendError(res, 404, 'Unsupported export entity');
 
     const rows = db.prepare(cfg.sql).all();
+    logSecurityEvent(db, {
+      userId: user.id,
+      email: user.email,
+      event: 'CSV_EXPORT',
+      ip: getClientIp(req, ctx.config.trustProxy),
+      detail: `Exported ${rows.length} rows from ${entity}.`,
+    });
     const csv = rowsToCsv(rows, cfg.cols);
     res.writeHead(200, {
       'Content-Type': 'text/csv; charset=utf-8',

@@ -1,22 +1,33 @@
 import { api } from '../api.js';
-import { esc, initials, state } from '../state.js';
+import { esc, formatDate, initials, state } from '../state.js';
 import { badgeClass } from '../schemas.js';
 import { closeModal, openModal, showToast } from '../ui.js';
 
 export async function renderSettings(container, onBrandingUpdated) {
-  const [{ settings }, { items: users }] = await Promise.all([
+  const isAdmin = state.user.role === 'admin';
+  const [{ settings }, { items: users }, auditData] = await Promise.all([
     api.get('/api/settings'),
     api.get('/api/users'),
+    isAdmin ? api.get('/api/security/audit-logs') : Promise.resolve(null),
   ]);
-  const isAdmin = state.user.role === 'admin';
 
   container.innerHTML = `
     <div class="page-header">
       <div>
-        <h1 class="page-title">Workspace & Subdomain Settings</h1>
-        <p class="page-subtitle">Configure company branding, subdomain URL, team access, and CSV backups</p>
+        <h1 class="page-title">Workspace, Security & Subdomain Settings</h1>
+        <p class="page-subtitle">Manage AmpEdge Solution branding, 2FA security, session controls, team permissions, and audit logs</p>
       </div>
     </div>
+
+    ${
+      auditData?.posture?.default_session_secret
+        ? `<div class="card" style="border-color:var(--warning);background:var(--warning-soft);margin-bottom:16px">
+            <div class="card-body" style="padding:12px 16px;color:#92400e">
+              <strong>Security Reminder:</strong> Set a strong random <code>SESSION_SECRET</code> in your <code>.env</code> before exposing this CRM on a public subdomain.
+            </div>
+          </div>`
+        : ''
+    }
 
     <div class="dashboard-grid">
       <div class="card">
@@ -43,8 +54,8 @@ export async function renderSettings(container, onBrandingUpdated) {
               <input class="input" name="currency_symbol" value="${esc(settings.currency_symbol)}" ${isAdmin ? '' : 'disabled'} />
             </div>
             <div class="form-field full">
-              <label class="form-label">Company Logo URL / Path (e.g. /assets/logo.png)</label>
-              <input class="input" name="logo_url" value="${esc(settings.logo_url || '')}" placeholder="/assets/logo.png or https://..." ${isAdmin ? '' : 'disabled'} />
+              <label class="form-label">Company Logo URL / Path</label>
+              <input class="input" name="logo_url" value="${esc(settings.logo_url || '')}" placeholder="/assets/ampedge-logo.png" ${isAdmin ? '' : 'disabled'} />
             </div>
             ${
               isAdmin
@@ -59,19 +70,33 @@ export async function renderSettings(container, onBrandingUpdated) {
 
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">Data Backup & CSV Exports</h3>
+          <h3 class="card-title">Account Security & 2FA</h3>
+          <span class="badge ${state.user.totp_enabled ? 'badge-green' : 'badge-amber'}">
+            ${state.user.totp_enabled ? '2FA Enabled' : '2FA Not Set'}
+          </span>
         </div>
-        <div class="card-body">
-          <p style="margin-top:0;color:var(--text-secondary)">
-            Download live CSV snapshots of any CRM module for reporting or external backups.
-          </p>
+        <div class="card-body" style="display:flex;flex-direction:column;gap:12px">
+          <div style="font-size:13px;color:var(--text-secondary)">
+            Protect <strong>${esc(state.user.email)}</strong> with an authenticator app (Google Authenticator / Authy), strong password rotation, and session revocation.
+          </div>
           <div style="display:flex;flex-wrap:wrap;gap:8px">
-            <a class="btn btn-secondary btn-sm" href="/api/export/leads">Export Leads</a>
-            <a class="btn btn-secondary btn-sm" href="/api/export/deals">Export Deals</a>
-            <a class="btn btn-secondary btn-sm" href="/api/export/contacts">Export Contacts</a>
-            <a class="btn btn-secondary btn-sm" href="/api/export/accounts">Export Accounts</a>
-            <a class="btn btn-secondary btn-sm" href="/api/export/tasks">Export Tasks</a>
-            <a class="btn btn-secondary btn-sm" href="/api/export/tickets">Export Tickets</a>
+            ${
+              state.user.totp_enabled
+                ? '<button class="btn btn-danger btn-sm" id="disable-2fa-btn">Disable 2FA</button>'
+                : '<button class="btn btn-primary btn-sm" id="setup-2fa-btn">Enable 2FA Authenticator</button>'
+            }
+            <button class="btn btn-secondary btn-sm" id="change-pw-btn">Change Password</button>
+            <button class="btn btn-danger btn-sm" id="logout-all-btn">Sign Out All Devices</button>
+          </div>
+          <hr style="border:none;border-top:1px solid var(--border-color);margin:4px 0" />
+          <div style="font-size:12px;font-weight:600;color:var(--text-secondary)">Data Backups (CSV Export)</div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px">
+            <a class="btn btn-secondary btn-sm" href="/api/export/leads">Leads</a>
+            <a class="btn btn-secondary btn-sm" href="/api/export/deals">Deals</a>
+            <a class="btn btn-secondary btn-sm" href="/api/export/contacts">Contacts</a>
+            <a class="btn btn-secondary btn-sm" href="/api/export/accounts">Accounts</a>
+            <a class="btn btn-secondary btn-sm" href="/api/export/tasks">Tasks</a>
+            <a class="btn btn-secondary btn-sm" href="/api/export/tickets">Tickets</a>
           </div>
         </div>
       </div>
@@ -89,6 +114,7 @@ export async function renderSettings(container, onBrandingUpdated) {
               <th>Member</th>
               <th>Email</th>
               <th>Role</th>
+              <th>2FA</th>
               <th>Status</th>
               ${isAdmin ? '<th>Actions</th>' : ''}
             </tr>
@@ -106,6 +132,7 @@ export async function renderSettings(container, onBrandingUpdated) {
                 </td>
                 <td>${esc(u.email)}</td>
                 <td><span class="badge badge-purple" style="text-transform:uppercase">${esc(u.role)}</span></td>
+                <td><span class="badge ${u.totp_enabled ? 'badge-green' : 'badge-slate'}">${u.totp_enabled ? 'Protected' : 'Off'}</span></td>
                 <td><span class="badge ${u.is_active ? badgeClass('Qualified') : badgeClass('Unqualified')}">${u.is_active ? 'Active' : 'Disabled'}</span></td>
                 ${
                   isAdmin
@@ -124,7 +151,157 @@ export async function renderSettings(container, onBrandingUpdated) {
         </table>
       </div>
     </div>
+
+    ${
+      isAdmin && auditData
+        ? `<div class="card" style="margin-top:16px">
+            <div class="card-header">
+              <h3 class="card-title">Security Audit Log</h3>
+              <span class="badge badge-blue">2FA: ${auditData.posture.users_with_2fa}/${auditData.posture.total_active_users} active users</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Event</th>
+                    <th>Account</th>
+                    <th>IP Address</th>
+                    <th>Details</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${
+                    auditData.logs.length
+                      ? auditData.logs
+                          .map(
+                            (l) => `
+                      <tr>
+                        <td style="white-space:nowrap">${esc(l.created_at)}</td>
+                        <td><span class="badge ${l.event.includes('FAIL') || l.event.includes('LOCK') ? 'badge-red' : 'badge-blue'}">${esc(l.event)}</span></td>
+                        <td>${esc(l.email || '—')}</td>
+                        <td><code>${esc(l.ip_address || '—')}</code></td>
+                        <td>${esc(l.detail || '')}</td>
+                      </tr>`
+                          )
+                          .join('')
+                      : '<tr><td colspan="5" class="empty-state">No security events recorded yet.</td></tr>'
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>`
+        : ''
+    }
   `;
+
+  // Personal security controls (available to every signed-in user)
+  container.querySelector('#change-pw-btn').onclick = () => {
+    openModal({
+      title: 'Change Password',
+      submitLabel: 'Update Password',
+      bodyHtml: `
+        <div class="form-grid">
+          <div class="form-field full">
+            <label class="form-label">Current Password</label>
+            <input class="input" type="password" name="current_password" required />
+          </div>
+          <div class="form-field full">
+            <label class="form-label">New Strong Password (8+ chars, A-Z, a-z, 0-9, symbol)</label>
+            <input class="input" type="password" name="new_password" minlength="8" required />
+          </div>
+        </div>
+      `,
+      onSubmit: async (payload) => {
+        try {
+          const res = await api.post('/api/auth/change-password', payload);
+          state.user = res.user;
+          showToast('Password updated and sessions rotated');
+          closeModal();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      },
+    });
+  };
+
+  container.querySelector('#logout-all-btn').onclick = async () => {
+    if (!confirm('Sign out every active browser/device session for your account?')) return;
+    try {
+      await api.post('/api/auth/logout-all');
+      window.location.reload();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  const setup2faBtn = container.querySelector('#setup-2fa-btn');
+  if (setup2faBtn) {
+    setup2faBtn.onclick = async () => {
+      try {
+        const { secret, otpauth_uri } = await api.post('/api/auth/2fa/setup');
+        openModal({
+          title: 'Enable 2FA Authenticator',
+          submitLabel: 'Verify & Enable 2FA',
+          bodyHtml: `
+            <p style="margin-top:0;color:var(--text-secondary)">
+              Add this secret key manually in Google Authenticator, Authy, or Microsoft Authenticator, then enter the 6-digit code below.
+            </p>
+            <div style="background:var(--bg-subtle);padding:10px 12px;border-radius:8px;border:1px solid var(--border-color);margin-bottom:12px">
+              <div style="font-size:11px;color:var(--text-muted)">Secret Key (Base32)</div>
+              <code style="font-size:14px;font-weight:700;word-break:break-all">${esc(secret)}</code>
+              <div style="font-size:11px;color:var(--text-muted);margin-top:8px">URI</div>
+              <code style="font-size:11px;word-break:break-all">${esc(otpauth_uri)}</code>
+            </div>
+            <div class="form-field">
+              <label class="form-label">6-Digit Verification Code</label>
+              <input class="input" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
+            </div>
+          `,
+          onSubmit: async (payload) => {
+            try {
+              const res = await api.post('/api/auth/2fa/enable', payload);
+              state.user = res.user;
+              showToast('2FA enabled on your account');
+              closeModal();
+              await renderSettings(container, onBrandingUpdated);
+            } catch (err) {
+              showToast(err.message, 'error');
+            }
+          },
+        });
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
+  }
+
+  const disable2faBtn = container.querySelector('#disable-2fa-btn');
+  if (disable2faBtn) {
+    disable2faBtn.onclick = () => {
+      openModal({
+        title: 'Disable 2FA',
+        submitLabel: 'Confirm Disable',
+        bodyHtml: `
+          <div class="form-field">
+            <label class="form-label">Confirm Password</label>
+            <input class="input" type="password" name="password" required />
+          </div>
+        `,
+        onSubmit: async (payload) => {
+          try {
+            const res = await api.post('/api/auth/2fa/disable', payload);
+            state.user = res.user;
+            showToast('2FA disabled');
+            closeModal();
+            await renderSettings(container, onBrandingUpdated);
+          } catch (err) {
+            showToast(err.message, 'error');
+          }
+        },
+      });
+    };
+  }
 
   if (isAdmin) {
     container.querySelector('#settings-form').onsubmit = async (e) => {
@@ -163,8 +340,8 @@ export async function renderSettings(container, onBrandingUpdated) {
               </select>
             </div>
             <div class="form-field">
-              <label class="form-label">Initial Password (min 6 chars)</label>
-              <input class="input" type="password" name="password" minlength="6" required />
+              <label class="form-label">Strong Password (8+ chars, A-Z, a-z, 0-9, symbol)</label>
+              <input class="input" type="password" name="password" minlength="8" required />
             </div>
           </div>
         `,
@@ -187,7 +364,7 @@ export async function renderSettings(container, onBrandingUpdated) {
         const active = btn.dataset.active === '1';
         try {
           await api.patch(`/api/users/${btn.dataset.toggleUser}`, { is_active: !active });
-          showToast(active ? 'User disabled' : 'User enabled');
+          showToast(active ? 'User disabled & sessions revoked' : 'User enabled');
           await renderSettings(container, onBrandingUpdated);
         } catch (err) {
           showToast(err.message, 'error');

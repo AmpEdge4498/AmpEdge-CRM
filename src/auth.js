@@ -37,6 +37,7 @@ function signSessionToken(payload, secret, ttlHours = 168) {
   const body = {
     uid: payload.id,
     role: payload.role,
+    ver: Number(payload.token_version || 1),
     exp: Date.now() + ttlHours * 3600 * 1000,
   };
   const encoded = Buffer.from(JSON.stringify(body), 'utf8').toString('base64url');

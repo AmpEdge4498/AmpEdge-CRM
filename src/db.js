@@ -23,6 +23,10 @@ CREATE TABLE IF NOT EXISTS users (
   role TEXT NOT NULL DEFAULT 'rep' CHECK (role IN ('admin', 'manager', 'rep')),
   avatar_color TEXT NOT NULL DEFAULT '#2563eb',
   is_active INTEGER NOT NULL DEFAULT 1,
+  token_version INTEGER NOT NULL DEFAULT 1,
+  totp_secret TEXT DEFAULT '',
+  totp_enabled INTEGER NOT NULL DEFAULT 0,
+  last_login_at TEXT DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -133,6 +137,18 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS security_audit_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  email TEXT DEFAULT '',
+  event TEXT NOT NULL,
+  ip_address TEXT DEFAULT '',
+  detail TEXT DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_created ON security_audit_logs(created_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_contacts_account ON contacts(account_id);
 CREATE INDEX IF NOT EXISTS idx_deals_stage ON deals(stage);
@@ -420,6 +436,30 @@ function seedDatabase(db, config) {
   insertActivity.run('lead', lead1, 'email', 'Sent product overview deck and pricing tiers.', adminId);
 }
 
+function ensureSecurityMigrations(db) {
+  const cols = new Set(
+    db.prepare('PRAGMA table_info(users)').all().map((c) => c.name)
+  );
+  if (!cols.has('token_version')) {
+    db.exec('ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1;');
+  }
+  if (!cols.has('totp_secret')) {
+    db.exec("ALTER TABLE users ADD COLUMN totp_secret TEXT DEFAULT '';");
+  }
+  if (!cols.has('totp_enabled')) {
+    db.exec('ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!cols.has('last_login_at')) {
+    db.exec("ALTER TABLE users ADD COLUMN last_login_at TEXT DEFAULT '';");
+  }
+}
+
+function logSecurityEvent(db, { userId = null, email = '', event, ip = '', detail = '' }) {
+  db.prepare(
+    'INSERT INTO security_audit_logs (user_id, email, event, ip_address, detail) VALUES (?, ?, ?, ?, ?)'
+  ).run(userId, email, event, ip, detail);
+}
+
 function createDatabase(config) {
   if (config.dbPath !== ':memory:') {
     fs.mkdirSync(path.dirname(config.dbPath), { recursive: true });
@@ -429,8 +469,9 @@ function createDatabase(config) {
     db.exec('PRAGMA journal_mode = WAL;');
   }
   db.exec(SCHEMA_SQL);
+  ensureSecurityMigrations(db);
   seedDatabase(db, config);
   return db;
 }
 
-module.exports = { createDatabase, DEAL_STAGES };
+module.exports = { createDatabase, DEAL_STAGES, logSecurityEvent };

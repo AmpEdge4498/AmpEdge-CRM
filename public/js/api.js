@@ -2,7 +2,9 @@ async function request(method, path, body = undefined) {
   const options = {
     method,
     credentials: 'same-origin',
-    headers: {},
+    headers: {
+      'X-Requested-With': 'PulseCRM-SPA',
+    },
   };
   if (body !== undefined) {
     options.headers['Content-Type'] = 'application/json';

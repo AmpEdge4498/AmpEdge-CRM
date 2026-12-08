@@ -74,6 +74,10 @@ function renderLogin(branding = {}) {
             <label class="form-label">Password</label>
             <input class="input" type="password" name="password" placeholder="••••••••" required />
           </div>
+          <div class="form-field" id="twofa-field" hidden>
+            <label class="form-label">2FA Authenticator Code (6 digits)</label>
+            <input class="input" type="text" name="totp_code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" />
+          </div>
           <button type="submit" class="btn btn-primary" style="margin-top:4px;padding:10px">Sign In to CRM</button>
         </form>
 
@@ -90,6 +94,7 @@ function renderLogin(branding = {}) {
   `;
 
   const form = app.querySelector('#login-form');
+  const twofaField = app.querySelector('#twofa-field');
   app.querySelectorAll('[data-demo]').forEach((btn) => {
     btn.onclick = () => {
       const [email, pass] = btn.dataset.demo.split('|');
@@ -102,10 +107,21 @@ function renderLogin(branding = {}) {
   form.onsubmit = async (e) => {
     e.preventDefault();
     try {
-      const res = await api.post('/api/auth/login', {
+      const payload = {
         email: form.email.value,
         password: form.password.value,
-      });
+      };
+      if (!twofaField.hidden && form.totp_code.value.trim()) {
+        payload.totp_code = form.totp_code.value.trim();
+      }
+      const res = await api.post('/api/auth/login', payload);
+      if (res.requires_2fa) {
+        twofaField.hidden = false;
+        form.totp_code.required = true;
+        form.totp_code.focus();
+        showToast('Enter your 6-digit authenticator code to finish signing in');
+        return;
+      }
       state.user = res.user;
       await refreshLookups();
       renderAppShell();

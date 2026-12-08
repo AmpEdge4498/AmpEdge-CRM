@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { createApp } = require('../server');
+const { computeHotp, decodeBase32 } = require('../src/security');
 
 async function startTestServer() {
   const { server, db } = createApp({
@@ -132,6 +133,124 @@ test('PulseCRM full API workflow: auth, leads conversion, kanban stage move, act
     });
     assert.equal(csvRes.res.status, 200);
     assert.match(csvRes.text, /Horizon BioLabs Annual CRM/);
+  } finally {
+    db.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('Security controls: headers, CSRF, brute-force lockout, token rotation, TOTP 2FA, audit logs', async () => {
+  const { server, db, baseUrl } = await startTestServer();
+  try {
+    // 1. Strict security headers present on root
+    const home = await apiFetch(baseUrl, '/');
+    assert.equal(home.res.headers.get('x-frame-options'), 'DENY');
+    assert.equal(home.res.headers.get('x-content-type-options'), 'nosniff');
+    assert.match(home.res.headers.get('content-security-policy') || '', /default-src 'self'/);
+
+    // 2. Cross-origin write rejected when Origin != Host
+    const csrfRes = await apiFetch(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://evil.example.com',
+      },
+      body: JSON.stringify({ email: 'admin@company.com', password: 'Admin@123' }),
+    });
+    assert.equal(csrfRes.res.status, 403);
+
+    // 3. Brute-force lockout after 5 failed attempts on rep@company.com
+    for (let i = 0; i < 5; i++) {
+      const fail = await apiFetch(baseUrl, '/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'rep@company.com', password: 'WrongPassword!' }),
+      });
+      assert.equal(fail.res.status, 401);
+    }
+    const locked = await apiFetch(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'rep@company.com', password: 'Rep@123' }),
+    });
+    assert.equal(locked.res.status, 429);
+
+    // 4. Admin login + password change invalidates old cookie
+    const login = await apiFetch(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin@company.com', password: 'Admin@123' }),
+    });
+    assert.equal(login.res.status, 200);
+    const oldCookie = login.res.headers.get('set-cookie').split(';')[0];
+
+    const weakPw = await apiFetch(baseUrl, '/api/auth/change-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: oldCookie },
+      body: JSON.stringify({ current_password: 'Admin@123', new_password: 'weak' }),
+    });
+    assert.equal(weakPw.res.status, 400);
+
+    const changed = await apiFetch(baseUrl, '/api/auth/change-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: oldCookie },
+      body: JSON.stringify({ current_password: 'Admin@123', new_password: 'StrongPass@2026!' }),
+    });
+    assert.equal(changed.res.status, 200);
+    const newCookie = changed.res.headers.get('set-cookie').split(';')[0];
+
+    const staleMe = await apiFetch(baseUrl, '/api/auth/me', {
+      headers: { Cookie: oldCookie },
+    });
+    assert.equal(staleMe.res.status, 401, 'Old session token must be invalidated after password change');
+
+    // 5. Enable TOTP 2FA and require 2FA code on login
+    const setup2fa = await apiFetch(baseUrl, '/api/auth/2fa/setup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: newCookie },
+      body: JSON.stringify({}),
+    });
+    assert.equal(setup2fa.res.status, 200);
+    const secret = setup2fa.json.secret;
+    const validCode = computeHotp(decodeBase32(secret), Math.floor(Date.now() / 30000));
+
+    const enable2fa = await apiFetch(baseUrl, '/api/auth/2fa/enable', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: newCookie },
+      body: JSON.stringify({ code: validCode }),
+    });
+    assert.equal(enable2fa.res.status, 200);
+    assert.equal(enable2fa.json.user.totp_enabled, true);
+
+    const challenge = await apiFetch(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin@company.com', password: 'StrongPass@2026!' }),
+    });
+    assert.equal(challenge.res.status, 200);
+    assert.equal(challenge.json.requires_2fa, true);
+
+    const login2fa = await apiFetch(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'admin@company.com',
+        password: 'StrongPass@2026!',
+        totp_code: validCode,
+      }),
+    });
+    assert.equal(login2fa.res.status, 200);
+    assert.equal(login2fa.json.user.totp_enabled, true);
+
+    // 6. Audit logs capture security events
+    const audit = await apiFetch(baseUrl, '/api/security/audit-logs', {
+      headers: { Cookie: newCookie },
+    });
+    assert.equal(audit.res.status, 200);
+    const events = audit.json.logs.map((l) => l.event);
+    assert.ok(events.includes('LOGIN_LOCKED'));
+    assert.ok(events.includes('PASSWORD_CHANGED'));
+    assert.ok(events.includes('2FA_ENABLED'));
   } finally {
     db.close();
     await new Promise((resolve) => server.close(resolve));

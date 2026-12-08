@@ -4,9 +4,23 @@ const {
   signSessionToken,
   buildSessionCookie,
 } = require('../auth');
+const { logSecurityEvent } = require('../db');
+const {
+  RateLimiter,
+  buildOtpAuthUri,
+  generateTotpSecret,
+  getClientIp,
+  validatePasswordStrength,
+  verifyTotpCode,
+} = require('../security');
 const { sendJson, sendError, readJsonBody, cleanStr, toInt } = require('../utils');
 
-const AVATAR_COLORS = ['#2563eb', '#7c3aed', '#059669', '#d97706', '#dc2626', '#0891b2'];
+const AVATAR_COLORS = ['#1351d8', '#7c3aed', '#059669', '#d97706', '#dc2626', '#0891b2'];
+const loginLimiter = new RateLimiter({
+  maxAttempts: 5,
+  windowMs: 15 * 60 * 1000,
+  lockoutMs: 15 * 60 * 1000,
+});
 
 function sanitizeUser(user) {
   if (!user) return null;
@@ -17,20 +31,41 @@ function sanitizeUser(user) {
     role: user.role,
     avatar_color: user.avatar_color,
     is_active: Boolean(user.is_active),
+    totp_enabled: Boolean(user.totp_enabled),
+    last_login_at: user.last_login_at || '',
     created_at: user.created_at,
   };
 }
 
 async function handleAuthRoutes(ctx) {
   const { req, res, db, config, pathname, method, user } = ctx;
+  const ip = getClientIp(req, config.trustProxy);
 
   if (pathname === '/api/auth/login' && method === 'POST') {
     const body = await readJsonBody(req);
     const email = cleanStr(body.email, 200).toLowerCase();
     const password = String(body.password || '');
+    const totpCode = cleanStr(body.totp_code || '', 12);
 
     if (!email || !password) {
       return sendError(res, 400, 'Email and password are required');
+    }
+
+    const rateKey = `${ip}:${email}`;
+    const check = loginLimiter.check(rateKey);
+    if (!check.allowed) {
+      logSecurityEvent(db, {
+        email,
+        event: 'LOGIN_LOCKED',
+        ip,
+        detail: `Blocked due to repeated failed logins. Retry in ${check.retryAfterSec}s.`,
+      });
+      return sendJson(
+        res,
+        429,
+        { error: `Too many failed attempts. Try again in ${Math.ceil(check.retryAfterSec / 60)} minute(s).` },
+        { 'Retry-After': String(check.retryAfterSec) }
+      );
     }
 
     const row = db
@@ -38,8 +73,43 @@ async function handleAuthRoutes(ctx) {
       .get(email);
 
     if (!row || !row.is_active || !verifyPassword(password, row.password_hash)) {
+      const attempts = loginLimiter.hit(rateKey);
+      logSecurityEvent(db, {
+        userId: row?.id || null,
+        email,
+        event: 'LOGIN_FAILED',
+        ip,
+        detail: `Invalid credentials or disabled account (attempt ${attempts}/5).`,
+      });
       return sendError(res, 401, 'Invalid email or password');
     }
+
+    if (row.totp_enabled) {
+      if (!totpCode) {
+        return sendJson(res, 200, { requires_2fa: true });
+      }
+      if (!verifyTotpCode(row.totp_secret, totpCode)) {
+        const attempts = loginLimiter.hit(rateKey);
+        logSecurityEvent(db, {
+          userId: row.id,
+          email,
+          event: '2FA_FAILED',
+          ip,
+          detail: `Invalid 2FA authenticator code (attempt ${attempts}/5).`,
+        });
+        return sendError(res, 401, 'Invalid 2FA authenticator code');
+      }
+    }
+
+    loginLimiter.reset(rateKey);
+    db.prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ?").run(row.id);
+    logSecurityEvent(db, {
+      userId: row.id,
+      email,
+      event: 'LOGIN_SUCCESS',
+      ip,
+      detail: row.totp_enabled ? 'Authenticated with password + 2FA.' : 'Authenticated with password.',
+    });
 
     const token = signSessionToken(row, config.sessionSecret, config.sessionTtlHours);
     const cookie = buildSessionCookie(token, req, config, false);
@@ -52,8 +122,119 @@ async function handleAuthRoutes(ctx) {
   }
 
   if (pathname === '/api/auth/logout' && method === 'POST') {
+    if (user) {
+      logSecurityEvent(db, {
+        userId: user.id,
+        email: user.email,
+        event: 'LOGOUT',
+        ip,
+        detail: 'Signed out of current session.',
+      });
+    }
     const cookie = buildSessionCookie('', req, config, true);
     return sendJson(res, 200, { ok: true }, { 'Set-Cookie': cookie });
+  }
+
+  if (pathname === '/api/auth/logout-all' && method === 'POST') {
+    if (!user) return sendError(res, 401, 'Not authenticated');
+    db.prepare('UPDATE users SET token_version = token_version + 1 WHERE id = ?').run(user.id);
+    logSecurityEvent(db, {
+      userId: user.id,
+      email: user.email,
+      event: 'SESSIONS_REVOKED',
+      ip,
+      detail: 'Revoked all active sessions across devices.',
+    });
+    const cookie = buildSessionCookie('', req, config, true);
+    return sendJson(res, 200, { ok: true }, { 'Set-Cookie': cookie });
+  }
+
+  if (pathname === '/api/auth/change-password' && method === 'POST') {
+    if (!user) return sendError(res, 401, 'Not authenticated');
+    const body = await readJsonBody(req);
+    const currentPassword = String(body.current_password || '');
+    const newPassword = String(body.new_password || '');
+
+    const row = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+    if (!row || !verifyPassword(currentPassword, row.password_hash)) {
+      return sendError(res, 401, 'Current password is incorrect');
+    }
+    const strengthErr = validatePasswordStrength(newPassword);
+    if (strengthErr) return sendError(res, 400, strengthErr);
+
+    const nextVer = Number(row.token_version || 1) + 1;
+    db.prepare('UPDATE users SET password_hash = ?, token_version = ? WHERE id = ?').run(
+      hashPassword(newPassword),
+      nextVer,
+      user.id
+    );
+    logSecurityEvent(db, {
+      userId: user.id,
+      email: user.email,
+      event: 'PASSWORD_CHANGED',
+      ip,
+      detail: 'Updated password and rotated active session tokens.',
+    });
+
+    const updatedRow = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+    const token = signSessionToken(updatedRow, config.sessionSecret, config.sessionTtlHours);
+    const cookie = buildSessionCookie(token, req, config, false);
+    return sendJson(res, 200, { ok: true, user: sanitizeUser(updatedRow) }, { 'Set-Cookie': cookie });
+  }
+
+  if (pathname === '/api/auth/2fa/setup' && method === 'POST') {
+    if (!user) return sendError(res, 401, 'Not authenticated');
+    const secret = generateTotpSecret();
+    db.prepare('UPDATE users SET totp_secret = ?, totp_enabled = 0 WHERE id = ?').run(secret, user.id);
+    const otpauthUri = buildOtpAuthUri({
+      issuer: config.defaultCrmTitle || 'AmpEdge CRM',
+      accountEmail: user.email,
+      secret,
+    });
+    return sendJson(res, 200, { secret, otpauth_uri: otpauthUri });
+  }
+
+  if (pathname === '/api/auth/2fa/enable' && method === 'POST') {
+    if (!user) return sendError(res, 401, 'Not authenticated');
+    const body = await readJsonBody(req);
+    const code = cleanStr(body.code || '', 12);
+    const row = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+    if (!row?.totp_secret) {
+      return sendError(res, 400, 'Start 2FA setup first before verifying a code');
+    }
+    if (!verifyTotpCode(row.totp_secret, code)) {
+      return sendError(res, 400, 'Invalid 6-digit authenticator code');
+    }
+    db.prepare('UPDATE users SET totp_enabled = 1 WHERE id = ?').run(user.id);
+    logSecurityEvent(db, {
+      userId: user.id,
+      email: user.email,
+      event: '2FA_ENABLED',
+      ip,
+      detail: 'Enabled TOTP two-factor authentication.',
+    });
+    const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+    return sendJson(res, 200, { user: sanitizeUser(updated) });
+  }
+
+  if (pathname === '/api/auth/2fa/disable' && method === 'POST') {
+    if (!user) return sendError(res, 401, 'Not authenticated');
+    const body = await readJsonBody(req);
+    const password = String(body.password || '');
+    const row = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+    if (!row || !verifyPassword(password, row.password_hash)) {
+      return sendError(res, 401, 'Password verification failed');
+    }
+    db.prepare("UPDATE users SET totp_enabled = 0, totp_secret = '' WHERE id = ?").run(user.id);
+    logSecurityEvent(db, {
+      userId: user.id,
+      email: user.email,
+      event: '2FA_DISABLED',
+      ip,
+      detail: 'Disabled TOTP two-factor authentication.',
+    });
+    const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+    return sendJson(res, 200, { user: sanitizeUser(updated) });
   }
 
   if (pathname === '/api/auth/me' && method === 'GET') {
@@ -61,10 +242,38 @@ async function handleAuthRoutes(ctx) {
     return sendJson(res, 200, { user: sanitizeUser(user) });
   }
 
+  if (pathname === '/api/security/audit-logs' && method === 'GET') {
+    if (!user) return sendError(res, 401, 'Not authenticated');
+    if (user.role !== 'admin') return sendError(res, 403, 'Admin access required');
+
+    const logs = db
+      .prepare('SELECT * FROM security_audit_logs ORDER BY id DESC LIMIT 100')
+      .all();
+    const stats = db
+      .prepare('SELECT COUNT(*) AS total_users, SUM(totp_enabled) AS twofa_users FROM users WHERE is_active = 1')
+      .get();
+
+    const defaultSecretInUse =
+      config.sessionSecret === 'dev-only-company-crm-secret-change-in-production' ||
+      config.sessionSecret === 'change-me-to-a-long-random-secret-before-production';
+
+    return sendJson(res, 200, {
+      logs,
+      posture: {
+        default_session_secret: defaultSecretInUse,
+        https_configured: String(config.appUrl).startsWith('https://'),
+        total_active_users: Number(stats.total_users || 0),
+        users_with_2fa: Number(stats.twofa_users || 0),
+      },
+    });
+  }
+
   if (pathname === '/api/users' && method === 'GET') {
     if (!user) return sendError(res, 401, 'Not authenticated');
     const rows = db
-      .prepare('SELECT id, name, email, role, avatar_color, is_active, created_at FROM users ORDER BY id ASC')
+      .prepare(
+        'SELECT id, name, email, role, avatar_color, is_active, totp_enabled, last_login_at, created_at FROM users ORDER BY id ASC'
+      )
       .all();
     return sendJson(res, 200, { items: rows.map(sanitizeUser) });
   }
@@ -79,9 +288,11 @@ async function handleAuthRoutes(ctx) {
     const password = String(body.password || '');
     const role = ['admin', 'manager', 'rep'].includes(body.role) ? body.role : 'rep';
 
-    if (!name || !email || password.length < 6) {
-      return sendError(res, 400, 'Name, valid email, and password (min 6 chars) are required');
+    if (!name || !email) {
+      return sendError(res, 400, 'Name and valid email are required');
     }
+    const strengthErr = validatePasswordStrength(password);
+    if (strengthErr) return sendError(res, 400, strengthErr);
 
     const exists = db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(email);
     if (exists) return sendError(res, 409, 'A user with this email already exists');
@@ -91,8 +302,18 @@ async function handleAuthRoutes(ctx) {
       .prepare('INSERT INTO users (name, email, password_hash, role, avatar_color) VALUES (?, ?, ?, ?, ?)')
       .run(name, email, hashPassword(password), role, color);
 
+    logSecurityEvent(db, {
+      userId: user.id,
+      email: user.email,
+      event: 'USER_CREATED',
+      ip,
+      detail: `Created user ${email} with role ${role}.`,
+    });
+
     const created = db
-      .prepare('SELECT id, name, email, role, avatar_color, is_active, created_at FROM users WHERE id = ?')
+      .prepare(
+        'SELECT id, name, email, role, avatar_color, is_active, totp_enabled, last_login_at, created_at FROM users WHERE id = ?'
+      )
       .get(result.lastInsertRowid);
     return sendJson(res, 201, { item: sanitizeUser(created) });
   }
@@ -110,17 +331,35 @@ async function handleAuthRoutes(ctx) {
     const role = ['admin', 'manager', 'rep'].includes(body.role) ? body.role : existing.role;
     const isActive = body.is_active === undefined ? existing.is_active : body.is_active ? 1 : 0;
     const name = body.name ? cleanStr(body.name, 120) : existing.name;
-    const passwordHash =
-      body.password && String(body.password).length >= 6
-        ? hashPassword(body.password)
-        : existing.password_hash;
+    let passwordHash = existing.password_hash;
+    let nextTokenVersion = Number(existing.token_version || 1);
+
+    if (body.password) {
+      const strengthErr = validatePasswordStrength(body.password);
+      if (strengthErr) return sendError(res, 400, strengthErr);
+      passwordHash = hashPassword(body.password);
+      nextTokenVersion += 1;
+    }
+    if (isActive !== existing.is_active || role !== existing.role) {
+      nextTokenVersion += 1;
+    }
 
     db.prepare(
-      'UPDATE users SET name = ?, role = ?, is_active = ?, password_hash = ? WHERE id = ?'
-    ).run(name, role, isActive, passwordHash, targetId);
+      'UPDATE users SET name = ?, role = ?, is_active = ?, password_hash = ?, token_version = ? WHERE id = ?'
+    ).run(name, role, isActive, passwordHash, nextTokenVersion, targetId);
+
+    logSecurityEvent(db, {
+      userId: user.id,
+      email: user.email,
+      event: 'USER_UPDATED',
+      ip,
+      detail: `Updated ${existing.email} (role=${role}, active=${Boolean(isActive)}).`,
+    });
 
     const updated = db
-      .prepare('SELECT id, name, email, role, avatar_color, is_active, created_at FROM users WHERE id = ?')
+      .prepare(
+        'SELECT id, name, email, role, avatar_color, is_active, totp_enabled, last_login_at, created_at FROM users WHERE id = ?'
+      )
       .get(targetId);
     return sendJson(res, 200, { item: sanitizeUser(updated) });
   }
@@ -128,4 +367,4 @@ async function handleAuthRoutes(ctx) {
   return false;
 }
 
-module.exports = { handleAuthRoutes, sanitizeUser };
+module.exports = { handleAuthRoutes, sanitizeUser, loginLimiter };

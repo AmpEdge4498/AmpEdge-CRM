@@ -4,6 +4,12 @@ const path = require('node:path');
 const { getConfig } = require('./src/config');
 const { createDatabase } = require('./src/db');
 const { COOKIE_NAME, parseCookies, verifySessionToken } = require('./src/auth');
+const {
+  RateLimiter,
+  applySecurityHeaders,
+  getClientIp,
+  isSameOriginWrite,
+} = require('./src/security');
 const { sendJson, sendError } = require('./src/utils');
 const { handleAuthRoutes } = require('./src/routes/auth');
 const { handleDashboardRoutes } = require('./src/routes/dashboard');
@@ -27,9 +33,12 @@ function resolveCurrentUser(req, db, config) {
   if (!session) return null;
 
   const user = db
-    .prepare('SELECT id, name, email, role, avatar_color, is_active, created_at FROM users WHERE id = ?')
+    .prepare(
+      'SELECT id, name, email, role, avatar_color, is_active, token_version, totp_enabled, last_login_at, created_at FROM users WHERE id = ?'
+    )
     .get(session.uid);
   if (!user || !user.is_active) return null;
+  if (Number(session.ver || 1) !== Number(user.token_version || 1)) return null;
   return user;
 }
 
@@ -43,7 +52,6 @@ function serveStaticFile(publicDir, reqPath, res) {
   }
 
   if (!fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
-    // SPA fallback for client routes
     if (!path.extname(safePath)) {
       fullPath = path.join(publicDir, 'index.html');
     } else {
@@ -66,11 +74,14 @@ function createApp(overrides = {}) {
   const config = { ...getConfig(), ...overrides };
   const db = createDatabase(config);
   const publicDir = path.join(config.rootDir, 'public');
+  const apiLimiter = new RateLimiter({
+    maxAttempts: 240,
+    windowMs: 60 * 1000,
+    lockoutMs: 60 * 1000,
+  });
 
   const server = http.createServer(async (req, res) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    applySecurityHeaders(req, res, config);
 
     const hostHeader = (config.trustProxy && req.headers['x-forwarded-host']) || req.headers.host || 'localhost';
     const url = new URL(req.url || '/', `http://${hostHeader}`);
@@ -88,6 +99,22 @@ function createApp(overrides = {}) {
       }
 
       if (pathname.startsWith('/api/')) {
+        const ip = getClientIp(req, config.trustProxy);
+        const rateCheck = apiLimiter.check(ip);
+        if (!rateCheck.allowed) {
+          return sendJson(
+            res,
+            429,
+            { error: 'Rate limit exceeded. Please slow down.' },
+            { 'Retry-After': String(rateCheck.retryAfterSec) }
+          );
+        }
+        apiLimiter.hit(ip);
+
+        if (!isSameOriginWrite(req, config.trustProxy)) {
+          return sendError(res, 403, 'Cross-origin write request rejected');
+        }
+
         const user = resolveCurrentUser(req, db, config);
         const ctx = { req, res, db, config, pathname, method, user, url };
 
@@ -112,7 +139,7 @@ function createApp(overrides = {}) {
       const status = err.status || 500;
       const message = status >= 500 ? 'Internal server error' : err.message;
       if (status >= 500) {
-        console.error('[PulseCRM Error]', err);
+        console.error('[AmpEdge CRM Error]', err);
       }
       if (!res.headersSent) {
         sendError(res, status, message);
@@ -126,7 +153,7 @@ function createApp(overrides = {}) {
 if (require.main === module) {
   const { server, config } = createApp();
   server.listen(config.port, config.host, () => {
-    console.log(`PulseCRM running at ${config.appUrl} (listening on ${config.host}:${config.port})`);
+    console.log(`AmpEdge CRM running at ${config.appUrl} (listening on ${config.host}:${config.port})`);
   });
 }
 
