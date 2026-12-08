@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { isStaticPagesHost } from './local-backend.js';
 import { esc, initials, state } from './state.js';
 import { openEntityDrawer, openEntityFormModal, showToast } from './ui.js';
 import { renderDashboard } from './views/dashboard.js';
@@ -354,6 +355,24 @@ function renderAppShell() {
   document.addEventListener('click', (e) => {
     if (!e.target.closest('.global-search-wrap')) {
       dropdown.hidden = true;
+    }
+    const exportLink = e.target.closest('a[href^="/api/export/"]');
+    if (exportLink && isStaticPagesHost()) {
+      e.preventDefault();
+      const entity = exportLink.getAttribute('href').split('/').pop();
+      api.get(`/api/${entity}`).then(({ items }) => {
+        if (!items?.length) return showToast('No rows to export', 'error');
+        const cols = Object.keys(items[0]);
+        const escCsv = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const csv = [cols.join(','), ...items.map((r) => cols.map((c) => escCsv(r[c])).join(','))].join('\r\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${entity}-export.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+      });
     }
   });
 

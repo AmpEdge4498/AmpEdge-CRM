@@ -95,7 +95,7 @@ function validatePasswordStrength(password) {
 function sanitizeSafeUrl(value, allowRelative = true) {
   const raw = String(value || '').trim();
   if (!raw) return '';
-  if (allowRelative && raw.startsWith('/') && !raw.startsWith('//')) {
+  if (allowRelative && (raw.startsWith('/') || raw.startsWith('./')) && !raw.startsWith('//')) {
     return raw;
   }
   try {

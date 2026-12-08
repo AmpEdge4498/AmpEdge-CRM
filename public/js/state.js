@@ -4,7 +4,7 @@ export const state = {
     company_name: 'AmpEdge Solution',
     crm_title: 'AmpEdge CRM',
     subdomain_url: 'https://crm.ampedgesolution.com',
-    logo_url: '/assets/ampedge-logo.png',
+    logo_url: './assets/ampedge-logo.png',
     currency_symbol: '₹',
     deal_stages: [],
   },

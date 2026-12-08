@@ -1,4 +1,10 @@
+import { handleLocalRequest, isStaticPagesHost } from './local-backend.js';
+
 async function request(method, path, body = undefined) {
+  if (isStaticPagesHost()) {
+    return handleLocalRequest(method, path, body);
+  }
+
   const options = {
     method,
     credentials: 'same-origin',
