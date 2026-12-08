@@ -1,7 +1,7 @@
-import { api } from '../api.js';
-import { esc, initials, state } from '../state.js';
-import { badgeClass } from '../schemas.js';
-import { closeModal, openModal, showToast } from '../ui.js';
+import { api } from '../api.js?v=3';
+import { esc, initials, state } from '../state.js?v=3';
+import { badgeClass } from '../schemas.js?v=3';
+import { closeModal, openModal, showToast } from '../ui.js?v=3';
 
 export async function renderSettings(container, onBrandingUpdated) {
   const isAdmin = state.user.role === 'admin';

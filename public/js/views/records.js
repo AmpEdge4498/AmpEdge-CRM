@@ -1,7 +1,7 @@
-import { api } from '../api.js';
-import { esc, formatDate, formatMoney } from '../state.js';
-import { badgeClass } from '../schemas.js';
-import { openEntityDrawer, openEntityFormModal, openLeadConvertModal, showToast } from '../ui.js';
+import { api } from '../api.js?v=3';
+import { esc, formatDate, formatMoney } from '../state.js?v=3';
+import { badgeClass } from '../schemas.js?v=3';
+import { openEntityDrawer, openEntityFormModal, openLeadConvertModal, showToast } from '../ui.js?v=3';
 
 const VIEW_DEFINITIONS = {
   leads: {

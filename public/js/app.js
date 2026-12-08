@@ -1,11 +1,11 @@
-import { api } from './api.js';
-import { isStaticPagesHost } from './local-backend.js';
-import { esc, initials, state } from './state.js';
-import { openEntityDrawer, openEntityFormModal, showToast } from './ui.js';
-import { renderDashboard } from './views/dashboard.js';
-import { renderDeals } from './views/deals.js';
-import { renderRecordsView } from './views/records.js';
-import { renderSettings } from './views/settings.js';
+import { api } from './api.js?v=3';
+import { isStaticPagesHost } from './local-backend.js?v=3';
+import { esc, initials, state } from './state.js?v=3';
+import { openEntityDrawer, openEntityFormModal, showToast } from './ui.js?v=3';
+import { renderDashboard } from './views/dashboard.js?v=3';
+import { renderDeals } from './views/deals.js?v=3';
+import { renderRecordsView } from './views/records.js?v=3';
+import { renderSettings } from './views/settings.js?v=3';
 
 const NAV_ICONS = {
   dashboard: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>',

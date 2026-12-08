@@ -1,6 +1,6 @@
-import { api } from './api.js';
-import { esc, formatDate, formatMoney, initials, state } from './state.js';
-import { badgeClass, getEntityFields } from './schemas.js';
+import { api } from './api.js?v=3';
+import { esc, formatDate, formatMoney, initials, state } from './state.js?v=3';
+import { badgeClass, getEntityFields } from './schemas.js?v=3';
 
 export function showToast(message, type = 'success') {
   const root = document.getElementById('toast-root');
