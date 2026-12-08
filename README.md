@@ -23,10 +23,9 @@ node server.js
 
 Open `http://localhost:4000` in your browser.
 
-### Seeded Demo Accounts
-- **Admin:** `admin@company.com` / `Admin@123`
-- **Manager:** `manager@company.com` / `Manager@123`
-- **Sales Rep:** `rep@company.com` / `Rep@123`
+### Admin Authentication
+- The permanent Admin account is configured via `.env` (`ADMIN_EMAIL` / `ADMIN_PASSWORD_HASH`) and uses PBKDF2-SHA256 salted hashing.
+- Demo accounts and quick-login buttons have been removed for production security.
 
 ## Subdomain Deployment (`crm.yourcompany.com`)
 

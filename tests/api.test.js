@@ -10,6 +10,8 @@ async function startTestServer() {
     dbPath: ':memory:',
     appUrl: 'http://localhost',
     sessionSecret: 'test-secret-key',
+    adminEmail: 'testadmin@example.com',
+    adminPassword: 'TestAdmin@123!',
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
@@ -49,7 +51,7 @@ test('PulseCRM full API workflow: auth, leads conversion, kanban stage move, act
     const login = await apiFetch(baseUrl, '/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'admin@company.com', password: 'Admin@123' }),
+      body: JSON.stringify({ email: 'testadmin@example.com', password: 'TestAdmin@123!' }),
     });
     assert.equal(login.res.status, 200);
     assert.equal(login.json.user.role, 'admin');
@@ -155,23 +157,23 @@ test('Security controls: headers, CSRF, brute-force lockout, token rotation, TOT
         'Content-Type': 'application/json',
         Origin: 'https://evil.example.com',
       },
-      body: JSON.stringify({ email: 'admin@company.com', password: 'Admin@123' }),
+      body: JSON.stringify({ email: 'testadmin@example.com', password: 'TestAdmin@123!' }),
     });
     assert.equal(csrfRes.res.status, 403);
 
-    // 3. Brute-force lockout after 5 failed attempts on rep@company.com
+    // 3. Brute-force lockout after 5 failed attempts on lockout-test@example.com
     for (let i = 0; i < 5; i++) {
       const fail = await apiFetch(baseUrl, '/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'rep@company.com', password: 'WrongPassword!' }),
+        body: JSON.stringify({ email: 'lockout-test@example.com', password: 'WrongPassword!' }),
       });
       assert.equal(fail.res.status, 401);
     }
     const locked = await apiFetch(baseUrl, '/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'rep@company.com', password: 'Rep@123' }),
+      body: JSON.stringify({ email: 'lockout-test@example.com', password: 'WrongPassword!' }),
     });
     assert.equal(locked.res.status, 429);
 
@@ -179,7 +181,7 @@ test('Security controls: headers, CSRF, brute-force lockout, token rotation, TOT
     const login = await apiFetch(baseUrl, '/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'admin@company.com', password: 'Admin@123' }),
+      body: JSON.stringify({ email: 'testadmin@example.com', password: 'TestAdmin@123!' }),
     });
     assert.equal(login.res.status, 200);
     const oldCookie = login.res.headers.get('set-cookie').split(';')[0];
@@ -187,14 +189,14 @@ test('Security controls: headers, CSRF, brute-force lockout, token rotation, TOT
     const weakPw = await apiFetch(baseUrl, '/api/auth/change-password', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: oldCookie },
-      body: JSON.stringify({ current_password: 'Admin@123', new_password: 'weak' }),
+      body: JSON.stringify({ current_password: 'TestAdmin@123!', new_password: 'weak' }),
     });
     assert.equal(weakPw.res.status, 400);
 
     const changed = await apiFetch(baseUrl, '/api/auth/change-password', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: oldCookie },
-      body: JSON.stringify({ current_password: 'Admin@123', new_password: 'StrongPass@2026!' }),
+      body: JSON.stringify({ current_password: 'TestAdmin@123!', new_password: 'StrongPass@2026!' }),
     });
     assert.equal(changed.res.status, 200);
     const newCookie = changed.res.headers.get('set-cookie').split(';')[0];
@@ -227,7 +229,7 @@ test('Security controls: headers, CSRF, brute-force lockout, token rotation, TOT
     const challenge = await apiFetch(baseUrl, '/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'admin@company.com', password: 'StrongPass@2026!' }),
+      body: JSON.stringify({ email: 'testadmin@example.com', password: 'StrongPass@2026!' }),
     });
     assert.equal(challenge.res.status, 200);
     assert.equal(challenge.json.requires_2fa, true);
@@ -236,7 +238,7 @@ test('Security controls: headers, CSRF, brute-force lockout, token rotation, TOT
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        email: 'admin@company.com',
+        email: 'testadmin@example.com',
         password: 'StrongPass@2026!',
         totp_code: validCode,
       }),
@@ -249,7 +251,7 @@ test('Security controls: headers, CSRF, brute-force lockout, token rotation, TOT
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        email: 'admin@company.com',
+        email: 'testadmin@example.com',
         password: 'StrongPass@2026!',
         totp_code: recoveryCode,
       }),
@@ -260,7 +262,7 @@ test('Security controls: headers, CSRF, brute-force lockout, token rotation, TOT
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        email: 'admin@company.com',
+        email: 'testadmin@example.com',
         password: 'StrongPass@2026!',
         totp_code: recoveryCode,
       }),

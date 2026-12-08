@@ -178,27 +178,18 @@ function seedDatabase(db, config) {
   const insertUser = db.prepare(
     'INSERT INTO users (name, email, password_hash, role, avatar_color) VALUES (?, ?, ?, ?, ?)'
   );
+  const adminPasswordHash = config.adminPassword
+    ? hashPassword(config.adminPassword)
+    : config.adminPasswordHash;
   const adminId = insertUser.run(
-    'Aarav Mehta',
-    'admin@company.com',
-    hashPassword('Admin@123'),
+    config.adminName || 'AmpEdge Admin',
+    (config.adminEmail || 'ampedge.info@gmail.com').toLowerCase(),
+    adminPasswordHash,
     'admin',
-    '#2563eb'
+    '#1351d8'
   ).lastInsertRowid;
-  const managerId = insertUser.run(
-    'Priya Nair',
-    'manager@company.com',
-    hashPassword('Manager@123'),
-    'manager',
-    '#7c3aed'
-  ).lastInsertRowid;
-  const repId = insertUser.run(
-    'Rohan Kapoor',
-    'rep@company.com',
-    hashPassword('Rep@123'),
-    'rep',
-    '#059669'
-  ).lastInsertRowid;
+  const managerId = adminId;
+  const repId = adminId;
 
   const insertAccount = db.prepare(`
     INSERT INTO accounts (name, industry, website, phone, employees, annual_revenue, address, notes, owner_id)

@@ -80,7 +80,7 @@ function renderLogin(branding = {}) {
         <form id="login-form" style="display:flex;flex-direction:column;gap:12px">
           <div class="form-field">
             <label class="form-label">Work Email</label>
-            <input class="input" type="email" name="email" placeholder="admin@company.com" required />
+            <input class="input" type="email" name="email" placeholder="you@company.com" required />
           </div>
           <div class="form-field">
             <label class="form-label">Password</label>
@@ -92,29 +92,12 @@ function renderLogin(branding = {}) {
           </div>
           <button type="submit" class="btn btn-primary" style="margin-top:4px;padding:10px">Sign In to CRM</button>
         </form>
-
-        <div class="demo-box">
-          <div style="font-size:12px;color:var(--text-muted)">Quick Demo Logins (seeded accounts):</div>
-          <div class="demo-btn-row">
-            <button type="button" class="btn btn-secondary btn-sm" data-demo="admin@company.com|Admin@123">Admin</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-demo="manager@company.com|Manager@123">Manager</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-demo="rep@company.com|Rep@123">Sales Rep</button>
-          </div>
-        </div>
       </div>
     </div>
   `;
 
   const form = app.querySelector('#login-form');
   const twofaField = app.querySelector('#twofa-field');
-  app.querySelectorAll('[data-demo]').forEach((btn) => {
-    btn.onclick = () => {
-      const [email, pass] = btn.dataset.demo.split('|');
-      form.email.value = email;
-      form.password.value = pass;
-      form.requestSubmit();
-    };
-  });
 
   form.onsubmit = async (e) => {
     e.preventDefault();

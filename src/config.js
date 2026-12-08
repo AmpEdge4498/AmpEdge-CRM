@@ -52,6 +52,12 @@ function getConfig(rootDir = path.resolve(__dirname, '..')) {
     dbPath,
     defaultCompanyName: process.env.COMPANY_NAME || 'AmpEdge Solution',
     defaultCrmTitle: process.env.CRM_TITLE || 'AmpEdge CRM',
+    adminName: process.env.ADMIN_NAME || 'AmpEdge Admin',
+    adminEmail: process.env.ADMIN_EMAIL || 'ampedge.info@gmail.com',
+    adminPassword: process.env.ADMIN_PASSWORD || '',
+    adminPasswordHash:
+      process.env.ADMIN_PASSWORD_HASH ||
+      '120000:4fc5aa755a9f5a8b07f5b82311bb2f58:23cd6e214df62e9afa2933785a9fe91538c37a5ca01b039a0bdff0819588ec0d',
   };
 }
 

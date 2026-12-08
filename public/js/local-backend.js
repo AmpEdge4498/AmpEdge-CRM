@@ -1,7 +1,59 @@
 // Browser-local fallback store used only when hosted on static-only GitHub Pages (*.github.io).
 // When running on the Node.js + SQLite server, api.js talks directly to the real backend APIs.
 
-const STORAGE_KEY = 'ampedge_crm_static_v1';
+const STORAGE_KEY = 'ampedge_crm_static_v2';
+const ADMIN_HASH =
+  '120000:4fc5aa755a9f5a8b07f5b82311bb2f58:23cd6e214df62e9afa2933785a9fe91538c37a5ca01b039a0bdff0819588ec0d';
+
+function hexToBytes(hex) {
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function bytesToHex(bytes) {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function hashPbkdf2Browser(password) {
+  const saltHex = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(String(password)), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: enc.encode(saltHex), iterations: 120000, hash: 'SHA-256' },
+    key,
+    256
+  );
+  return `120000:${saltHex}:${bytesToHex(new Uint8Array(bits))}`;
+}
+
+async function verifyPbkdf2Browser(password, storedHash) {
+  const parts = String(storedHash || '').split(':');
+  if (parts.length !== 3) return false;
+  const iterations = Number(parts[0]);
+  const enc = new TextEncoder();
+  const salt = enc.encode(parts[1]);
+  const expected = hexToBytes(parts[2]);
+  const key = await crypto.subtle.importKey('raw', enc.encode(String(password)), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+    key,
+    expected.length * 8
+  );
+  const actual = new Uint8Array(bits);
+  if (actual.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < actual.length; i++) diff |= actual[i] ^ expected[i];
+  return diff === 0;
+}
+
+function sanitizePublicUser(u) {
+  if (!u) return null;
+  const { password_hash, ...rest } = u;
+  return rest;
+}
 
 const DEFAULT_STAGES = [
   { key: 'Discovery', label: 'Discovery', probability: 15, color: '#6366f1' },
@@ -26,44 +78,51 @@ function createSeedStore() {
       deal_stages: DEFAULT_STAGES,
     },
     users: [
-      { id: 1, name: 'Aarav Mehta', email: 'admin@company.com', role: 'admin', avatar_color: '#1351d8', is_active: true, totp_enabled: false },
-      { id: 2, name: 'Priya Nair', email: 'manager@company.com', role: 'manager', avatar_color: '#7c3aed', is_active: true, totp_enabled: false },
-      { id: 3, name: 'Rohan Kapoor', email: 'rep@company.com', role: 'rep', avatar_color: '#059669', is_active: true, totp_enabled: false },
+      {
+        id: 1,
+        name: 'AmpEdge Admin',
+        email: 'ampedge.info@gmail.com',
+        password_hash: ADMIN_HASH,
+        role: 'admin',
+        avatar_color: '#1351d8',
+        is_active: true,
+        totp_enabled: false,
+      },
     ],
     accounts: [
-      { id: 1, name: 'Meridian Logistics Ltd.', industry: 'Supply Chain & Freight', website: 'https://meridianlogistics.example.com', phone: '+91 22 4890 1120', employees: 240, annual_revenue: 18500000, address: 'Andheri East, Mumbai, MH', notes: 'Enterprise fleet tracking client.', owner_id: 1, owner_name: 'Aarav Mehta', created_at: '2026-12-01', updated_at: '2026-12-07' },
-      { id: 2, name: 'Kaveri Precision Tech', industry: 'Industrial Manufacturing', website: 'https://kaveriprecision.example.com', phone: '+91 80 4122 8900', employees: 120, annual_revenue: 9200000, address: 'Peenya, Bengaluru, KA', notes: 'Evaluating multi-plant CRM.', owner_id: 2, owner_name: 'Priya Nair', created_at: '2026-12-02', updated_at: '2026-12-07' },
-      { id: 3, name: 'Solstice Retail Group', industry: 'Omnichannel Retail', website: 'https://solsticeretail.example.com', phone: '+91 11 4099 7721', employees: 380, annual_revenue: 24000000, address: 'Cyber City, Gurugram, HR', notes: 'B2B wholesale pipeline.', owner_id: 3, owner_name: 'Rohan Kapoor', created_at: '2026-12-03', updated_at: '2026-12-07' },
+      { id: 1, name: 'Meridian Logistics Ltd.', industry: 'Supply Chain & Freight', website: 'https://meridianlogistics.example.com', phone: '+91 22 4890 1120', employees: 240, annual_revenue: 18500000, address: 'Andheri East, Mumbai, MH', notes: 'Enterprise fleet tracking client.', owner_id: 1, owner_name: 'AmpEdge Admin', created_at: '2026-12-01', updated_at: '2026-12-07' },
+      { id: 2, name: 'Kaveri Precision Tech', industry: 'Industrial Manufacturing', website: 'https://kaveriprecision.example.com', phone: '+91 80 4122 8900', employees: 120, annual_revenue: 9200000, address: 'Peenya, Bengaluru, KA', notes: 'Evaluating multi-plant CRM.', owner_id: 1, owner_name: 'AmpEdge Admin', created_at: '2026-12-02', updated_at: '2026-12-07' },
+      { id: 3, name: 'Solstice Retail Group', industry: 'Omnichannel Retail', website: 'https://solsticeretail.example.com', phone: '+91 11 4099 7721', employees: 380, annual_revenue: 24000000, address: 'Cyber City, Gurugram, HR', notes: 'B2B wholesale pipeline.', owner_id: 1, owner_name: 'AmpEdge Admin', created_at: '2026-12-03', updated_at: '2026-12-07' },
     ],
     contacts: [
-      { id: 1, first_name: 'Vikram', last_name: 'Desai', email: 'vikram.desai@meridianlogistics.example.com', phone: '+91 98201 55410', title: 'VP Operations', account_id: 1, account_name: 'Meridian Logistics Ltd.', lifecycle_stage: 'Customer', owner_id: 1, owner_name: 'Aarav Mehta', created_at: '2026-12-01', updated_at: '2026-12-07' },
-      { id: 2, first_name: 'Ananya', last_name: 'Iyer', email: 'ananya@kaveriprecision.example.com', phone: '+91 98450 31209', title: 'Head of IT', account_id: 2, account_name: 'Kaveri Precision Tech', lifecycle_stage: 'Opportunity', owner_id: 2, owner_name: 'Priya Nair', created_at: '2026-12-02', updated_at: '2026-12-07' },
-      { id: 3, first_name: 'Karan', last_name: 'Malhotra', email: 'karan.m@solsticeretail.example.com', phone: '+91 98110 74421', title: 'Director of Partnerships', account_id: 3, account_name: 'Solstice Retail Group', lifecycle_stage: 'Customer', owner_id: 3, owner_name: 'Rohan Kapoor', created_at: '2026-12-03', updated_at: '2026-12-07' },
+      { id: 1, first_name: 'Vikram', last_name: 'Desai', email: 'vikram.desai@meridianlogistics.example.com', phone: '+91 98201 55410', title: 'VP Operations', account_id: 1, account_name: 'Meridian Logistics Ltd.', lifecycle_stage: 'Customer', owner_id: 1, owner_name: 'AmpEdge Admin', created_at: '2026-12-01', updated_at: '2026-12-07' },
+      { id: 2, first_name: 'Ananya', last_name: 'Iyer', email: 'ananya@kaveriprecision.example.com', phone: '+91 98450 31209', title: 'Head of IT', account_id: 2, account_name: 'Kaveri Precision Tech', lifecycle_stage: 'Opportunity', owner_id: 1, owner_name: 'AmpEdge Admin', created_at: '2026-12-02', updated_at: '2026-12-07' },
+      { id: 3, first_name: 'Karan', last_name: 'Malhotra', email: 'karan.m@solsticeretail.example.com', phone: '+91 98110 74421', title: 'Director of Partnerships', account_id: 3, account_name: 'Solstice Retail Group', lifecycle_stage: 'Customer', owner_id: 1, owner_name: 'AmpEdge Admin', created_at: '2026-12-03', updated_at: '2026-12-07' },
     ],
     leads: [
-      { id: 1, name: 'Siddharth Joshi', company: 'NovaMed Diagnostics', email: 'siddharth@novamed.example.com', phone: '+91 98230 11223', source: 'Website', status: 'Qualified', score: 86, estimated_value: 540000, notes: 'Wants custom CRM.', owner_id: 1, owner_name: 'Aarav Mehta', created_at: '2026-12-04', updated_at: '2026-12-07' },
-      { id: 2, name: 'Meera Krishnan', company: 'GreenGrid Energy', email: 'meera@greengrid.example.com', phone: '+91 97909 44551', source: 'Referral', status: 'Contacted', score: 72, estimated_value: 290000, notes: 'Referred by Kaveri IT.', owner_id: 2, owner_name: 'Priya Nair', created_at: '2026-12-05', updated_at: '2026-12-07' },
-      { id: 3, name: 'Devansh Gupta', company: 'UrbanCraft Interiors', email: 'devansh@urbancraft.example.com', phone: '+91 99102 66789', source: 'LinkedIn', status: 'New', score: 64, estimated_value: 175000, notes: 'Inbound sales inquiry.', owner_id: 3, owner_name: 'Rohan Kapoor', created_at: '2026-12-06', updated_at: '2026-12-07' },
+      { id: 1, name: 'Siddharth Joshi', company: 'NovaMed Diagnostics', email: 'siddharth@novamed.example.com', phone: '+91 98230 11223', source: 'Website', status: 'Qualified', score: 86, estimated_value: 540000, notes: 'Wants custom CRM.', owner_id: 1, owner_name: 'AmpEdge Admin', created_at: '2026-12-04', updated_at: '2026-12-07' },
+      { id: 2, name: 'Meera Krishnan', company: 'GreenGrid Energy', email: 'meera@greengrid.example.com', phone: '+91 97909 44551', source: 'Referral', status: 'Contacted', score: 72, estimated_value: 290000, notes: 'Referred by Kaveri IT.', owner_id: 1, owner_name: 'AmpEdge Admin', created_at: '2026-12-05', updated_at: '2026-12-07' },
+      { id: 3, name: 'Devansh Gupta', company: 'UrbanCraft Interiors', email: 'devansh@urbancraft.example.com', phone: '+91 99102 66789', source: 'LinkedIn', status: 'New', score: 64, estimated_value: 175000, notes: 'Inbound sales inquiry.', owner_id: 1, owner_name: 'AmpEdge Admin', created_at: '2026-12-06', updated_at: '2026-12-07' },
     ],
     deals: [
-      { id: 1, title: 'Meridian Fleet Suite Annual Renewal', account_id: 1, account_name: 'Meridian Logistics Ltd.', contact_id: 1, contact_name: 'Vikram Desai', stage: 'Negotiation', value: 450000, probability: 80, expected_close_date: '2026-12-20', owner_id: 1, owner_name: 'Aarav Mehta', created_at: '2026-12-01', updated_at: '2026-12-07' },
-      { id: 2, title: 'Kaveri Plant-Wide CRM Rollout', account_id: 2, account_name: 'Kaveri Precision Tech', contact_id: 2, contact_name: 'Ananya Iyer', stage: 'Proposal', value: 720000, probability: 60, expected_close_date: '2026-12-28', owner_id: 2, owner_name: 'Priya Nair', created_at: '2026-12-02', updated_at: '2026-12-07' },
-      { id: 3, title: 'Solstice B2B Dealer Portal', account_id: 3, account_name: 'Solstice Retail Group', contact_id: 3, contact_name: 'Karan Malhotra', stage: 'Qualification', value: 310000, probability: 35, expected_close_date: '2027-01-15', owner_id: 3, owner_name: 'Rohan Kapoor', created_at: '2026-12-03', updated_at: '2026-12-07' },
-      { id: 4, title: 'Meridian Warehouse Add-on', account_id: 1, account_name: 'Meridian Logistics Ltd.', contact_id: 1, contact_name: 'Vikram Desai', stage: 'Closed Won', value: 180000, probability: 100, expected_close_date: '2026-11-30', owner_id: 1, owner_name: 'Aarav Mehta', created_at: '2026-11-20', updated_at: '2026-11-30' },
+      { id: 1, title: 'Meridian Fleet Suite Annual Renewal', account_id: 1, account_name: 'Meridian Logistics Ltd.', contact_id: 1, contact_name: 'Vikram Desai', stage: 'Negotiation', value: 450000, probability: 80, expected_close_date: '2026-12-20', owner_id: 1, owner_name: 'AmpEdge Admin', created_at: '2026-12-01', updated_at: '2026-12-07' },
+      { id: 2, title: 'Kaveri Plant-Wide CRM Rollout', account_id: 2, account_name: 'Kaveri Precision Tech', contact_id: 2, contact_name: 'Ananya Iyer', stage: 'Proposal', value: 720000, probability: 60, expected_close_date: '2026-12-28', owner_id: 1, owner_name: 'AmpEdge Admin', created_at: '2026-12-02', updated_at: '2026-12-07' },
+      { id: 3, title: 'Solstice B2B Dealer Portal', account_id: 3, account_name: 'Solstice Retail Group', contact_id: 3, contact_name: 'Karan Malhotra', stage: 'Qualification', value: 310000, probability: 35, expected_close_date: '2027-01-15', owner_id: 1, owner_name: 'AmpEdge Admin', created_at: '2026-12-03', updated_at: '2026-12-07' },
+      { id: 4, title: 'Meridian Warehouse Add-on', account_id: 1, account_name: 'Meridian Logistics Ltd.', contact_id: 1, contact_name: 'Vikram Desai', stage: 'Closed Won', value: 180000, probability: 100, expected_close_date: '2026-11-30', owner_id: 1, owner_name: 'AmpEdge Admin', created_at: '2026-11-20', updated_at: '2026-11-30' },
     ],
     tasks: [
-      { id: 1, title: 'Send revised SLA PDF to Vikram', due_date: '2026-12-09', priority: 'High', status: 'Open', entity_type: 'deal', entity_id: 1, assigned_to: 1, assignee_name: 'Aarav Mehta', created_at: '2026-12-06', updated_at: '2026-12-07' },
-      { id: 2, title: 'Technical walkthrough with Ananya', due_date: '2026-12-10', priority: 'High', status: 'In Progress', entity_type: 'deal', entity_id: 2, assigned_to: 2, assignee_name: 'Priya Nair', created_at: '2026-12-06', updated_at: '2026-12-07' },
-      { id: 3, title: 'Qualify NovaMed requirements', due_date: '2026-12-11', priority: 'Medium', status: 'Open', entity_type: 'lead', entity_id: 1, assigned_to: 3, assignee_name: 'Rohan Kapoor', created_at: '2026-12-07', updated_at: '2026-12-07' },
+      { id: 1, title: 'Send revised SLA PDF to Vikram', due_date: '2026-12-09', priority: 'High', status: 'Open', entity_type: 'deal', entity_id: 1, assigned_to: 1, assignee_name: 'AmpEdge Admin', created_at: '2026-12-06', updated_at: '2026-12-07' },
+      { id: 2, title: 'Technical walkthrough with Ananya', due_date: '2026-12-10', priority: 'High', status: 'In Progress', entity_type: 'deal', entity_id: 2, assigned_to: 1, assignee_name: 'AmpEdge Admin', created_at: '2026-12-06', updated_at: '2026-12-07' },
+      { id: 3, title: 'Qualify NovaMed requirements', due_date: '2026-12-11', priority: 'Medium', status: 'Open', entity_type: 'lead', entity_id: 1, assigned_to: 1, assignee_name: 'AmpEdge Admin', created_at: '2026-12-07', updated_at: '2026-12-07' },
     ],
     tickets: [
-      { id: 1, subject: 'Configure custom invoice export fields', account_id: 1, account_name: 'Meridian Logistics Ltd.', priority: 'High', status: 'In Progress', category: 'Onboarding', assigned_to: 1, assignee_name: 'Aarav Mehta', description: 'Include GSTIN column in CSV export.', created_at: '2026-12-06', updated_at: '2026-12-07' },
-      { id: 2, subject: 'Add 3 regional sales rep logins', account_id: 3, account_name: 'Solstice Retail Group', priority: 'Medium', status: 'Open', category: 'Access Request', assigned_to: 3, assignee_name: 'Rohan Kapoor', description: 'West zone rep logins.', created_at: '2026-12-07', updated_at: '2026-12-07' },
+      { id: 1, subject: 'Configure custom invoice export fields', account_id: 1, account_name: 'Meridian Logistics Ltd.', priority: 'High', status: 'In Progress', category: 'Onboarding', assigned_to: 1, assignee_name: 'AmpEdge Admin', description: 'Include GSTIN column in CSV export.', created_at: '2026-12-06', updated_at: '2026-12-07' },
+      { id: 2, subject: 'Add 3 regional sales rep logins', account_id: 3, account_name: 'Solstice Retail Group', priority: 'Medium', status: 'Open', category: 'Access Request', assigned_to: 1, assignee_name: 'AmpEdge Admin', description: 'West zone rep logins.', created_at: '2026-12-07', updated_at: '2026-12-07' },
     ],
     activities: [
-      { id: 1, entity_type: 'deal', entity_id: 1, type: 'call', summary: 'Discussed renewal discount structure with Vikram Desai.', author_name: 'Aarav Mehta', author_color: '#1351d8', created_at: '2026-12-07' },
-      { id: 2, entity_type: 'deal', entity_id: 2, type: 'meeting', summary: 'Completed architecture & subdomain hosting demo.', author_name: 'Priya Nair', author_color: '#7c3aed', created_at: '2026-12-07' },
-      { id: 3, entity_type: 'lead', entity_id: 1, type: 'email', summary: 'Sent product overview deck and pricing tiers.', author_name: 'Aarav Mehta', author_color: '#1351d8', created_at: '2026-12-07' },
+      { id: 1, entity_type: 'deal', entity_id: 1, type: 'call', summary: 'Discussed renewal discount structure with Vikram Desai.', author_name: 'AmpEdge Admin', author_color: '#1351d8', created_at: '2026-12-07' },
+      { id: 2, entity_type: 'deal', entity_id: 2, type: 'meeting', summary: 'Completed architecture & subdomain hosting demo.', author_name: 'AmpEdge Admin', author_color: '#1351d8', created_at: '2026-12-07' },
+      { id: 3, entity_type: 'lead', entity_id: 1, type: 'email', summary: 'Sent product overview deck and pricing tiers.', author_name: 'AmpEdge Admin', author_color: '#1351d8', created_at: '2026-12-07' },
     ],
     auditLogs: [
       { id: 1, event: 'GITHUB_PAGES_MODE', email: 'system', ip_address: 'browser', detail: 'Running in GitHub Pages browser-local preview mode.', created_at: '2026-12-08' },
@@ -104,13 +163,18 @@ export async function handleLocalRequest(method, path, body) {
   if (pathname === '/api/auth/login' && method === 'POST') {
     const email = String(body?.email || '').trim().toLowerCase();
     const pass = String(body?.password || '');
-    const demoPasswords = {
-      'admin@company.com': 'Admin@123',
-      'manager@company.com': 'Manager@123',
-      'rep@company.com': 'Rep@123',
-    };
     const found = store.users.find((u) => u.email.toLowerCase() === email && u.is_active);
-    if (!found || (demoPasswords[email] && pass !== demoPasswords[email])) {
+    const ok = found ? await verifyPbkdf2Browser(pass, found.password_hash) : false;
+    if (!ok) {
+      store.auditLogs.unshift({
+        id: nextId(store.auditLogs),
+        event: 'LOGIN_FAILED',
+        email,
+        ip_address: 'browser',
+        detail: 'Invalid credentials.',
+        created_at: new Date().toISOString().slice(0, 10),
+      });
+      saveStore(store);
       throw new Error('Invalid email or password');
     }
     store.currentUserId = found.id;
@@ -119,11 +183,28 @@ export async function handleLocalRequest(method, path, body) {
       event: 'LOGIN_SUCCESS',
       email: found.email,
       ip_address: 'browser',
-      detail: 'Signed in (GitHub Pages browser session).',
+      detail: 'Signed in with verified PBKDF2 credentials.',
       created_at: new Date().toISOString().slice(0, 10),
     });
     saveStore(store);
-    return { user: found };
+    return { user: sanitizePublicUser(found) };
+  }
+
+  if (pathname === '/api/auth/change-password' && method === 'POST') {
+    if (!user) throw Object.assign(new Error('Not authenticated'), { status: 401 });
+    const ok = await verifyPbkdf2Browser(body?.current_password || '', user.password_hash);
+    if (!ok) throw new Error('Current password is incorrect');
+    user.password_hash = await hashPbkdf2Browser(body?.new_password || '');
+    store.auditLogs.unshift({
+      id: nextId(store.auditLogs),
+      event: 'PASSWORD_CHANGED',
+      email: user.email,
+      ip_address: 'browser',
+      detail: 'Password rotated in browser session.',
+      created_at: new Date().toISOString().slice(0, 10),
+    });
+    saveStore(store);
+    return { ok: true, user: sanitizePublicUser(user) };
   }
 
   if (pathname === '/api/auth/logout' && method === 'POST') {
@@ -140,7 +221,7 @@ export async function handleLocalRequest(method, path, body) {
 
   if (pathname === '/api/auth/me' && method === 'GET') {
     if (!user) throw Object.assign(new Error('Not authenticated'), { status: 401 });
-    return { user };
+    return { user: sanitizePublicUser(user) };
   }
 
   if (pathname === '/api/settings' && method === 'GET') {
@@ -163,7 +244,7 @@ export async function handleLocalRequest(method, path, body) {
   }
 
   if (pathname === '/api/users' && method === 'GET') {
-    return { items: store.users };
+    return { items: store.users.map(sanitizePublicUser) };
   }
 
   if (pathname === '/api/users' && method === 'POST') {
@@ -171,6 +252,7 @@ export async function handleLocalRequest(method, path, body) {
       id: nextId(store.users),
       name: body.name,
       email: body.email,
+      password_hash: await hashPbkdf2Browser(body.password || ''),
       role: body.role || 'rep',
       avatar_color: '#1351d8',
       is_active: true,
@@ -178,7 +260,7 @@ export async function handleLocalRequest(method, path, body) {
     };
     store.users.push(newUser);
     saveStore(store);
-    return { item: newUser };
+    return { item: sanitizePublicUser(newUser) };
   }
 
   if (pathname === '/api/security/audit-logs' && method === 'GET') {
