@@ -36,7 +36,7 @@ function readSettingsMap(db) {
     company_name: map.company_name || 'AmpEdge Solution',
     crm_title: map.crm_title || 'AmpEdge CRM',
     subdomain_url: map.subdomain_url || 'https://crm.ampedgesolution.com',
-    logo_url: map.logo_url || '',
+    logo_url: map.logo_url || '/assets/ampedge-logo.png',
     currency_symbol: map.currency_symbol || '₹',
     deal_stages: map.deal_stages ? JSON.parse(map.deal_stages) : DEAL_STAGES,
   };

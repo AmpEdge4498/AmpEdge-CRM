@@ -3,9 +3,9 @@
   --bg-app: #f1f5f9;
   --bg-surface: #ffffff;
   --bg-subtle: #f8fafc;
-  --bg-rail: #0f172a;
-  --bg-rail-hover: #1e293b;
-  --bg-rail-active: #2563eb;
+  --bg-rail: #0b1324;
+  --bg-rail-hover: #17233b;
+  --bg-rail-active: #1351d8;
 
   --text-primary: #0f172a;
   --text-secondary: #475569;
@@ -16,9 +16,10 @@
   --border-color: #e2e8f0;
   --border-strong: #cbd5e1;
 
-  --primary: #2563eb;
-  --primary-hover: #1d4ed8;
+  --primary: #1351d8;
+  --primary-hover: #0e40b0;
   --primary-soft: #eff6ff;
+  --accent-cyan: #00c8b8;
 
   --success: #10b981;
   --success-soft: #ecfdf5;

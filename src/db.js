@@ -153,7 +153,7 @@ function seedDatabase(db, config) {
   insertSetting.run('company_name', config.defaultCompanyName || 'AmpEdge Solution');
   insertSetting.run('crm_title', config.defaultCrmTitle || 'AmpEdge CRM');
   insertSetting.run('subdomain_url', config.appUrl || 'https://crm.ampedgesolution.com');
-  insertSetting.run('logo_url', '');
+  insertSetting.run('logo_url', '/assets/ampedge-logo.png');
   insertSetting.run('currency_symbol', '₹');
   insertSetting.run('deal_stages', JSON.stringify(DEAL_STAGES));
 

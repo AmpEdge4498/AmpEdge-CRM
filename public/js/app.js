@@ -55,12 +55,14 @@ function renderLogin(branding = {}) {
   app.innerHTML = `
     <div class="login-page">
       <div class="login-card">
-        <div style="display:flex;align-items:center;gap:12px;margin-bottom:18px">
-          ${renderBrandMark(title, branding.logo_url)}
-          <div>
-            <h2 style="margin:0;font-size:20px">${esc(title)}</h2>
-            <div style="font-size:12px;color:var(--text-muted)">${esc(company)} · Internal Customer Platform</div>
-          </div>
+        <div style="text-align:center;margin-bottom:20px">
+          ${
+            branding.logo_url
+              ? `<img src="${esc(branding.logo_url)}" alt="${esc(company)}" style="max-width:210px;max-height:110px;object-fit:contain;margin-bottom:8px" />`
+              : `<div style="display:inline-flex;margin-bottom:8px">${renderBrandMark(title, '')}</div>`
+          }
+          <h2 style="margin:0;font-size:20px">${esc(title)}</h2>
+          <div style="font-size:12px;color:var(--text-muted)">${esc(company)} · Powering the Edge of Tomorrow</div>
         </div>
 
         <form id="login-form" style="display:flex;flex-direction:column;gap:12px">
