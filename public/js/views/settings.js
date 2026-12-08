@@ -42,6 +42,10 @@ export async function renderSettings(container, onBrandingUpdated) {
               <label class="form-label">Currency Symbol</label>
               <input class="input" name="currency_symbol" value="${esc(settings.currency_symbol)}" ${isAdmin ? '' : 'disabled'} />
             </div>
+            <div class="form-field full">
+              <label class="form-label">Company Logo URL / Path (e.g. /assets/logo.png)</label>
+              <input class="input" name="logo_url" value="${esc(settings.logo_url || '')}" placeholder="/assets/logo.png or https://..." ${isAdmin ? '' : 'disabled'} />
+            </div>
             ${
               isAdmin
                 ? `<div class="form-field full" style="flex-direction:row;justify-content:flex-end;margin-top:6px">

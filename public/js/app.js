@@ -40,16 +40,23 @@ async function refreshLookups() {
   document.title = `${state.settings.crm_title} — ${state.settings.company_name}`;
 }
 
+function renderBrandMark(title, logoUrl) {
+  if (logoUrl) {
+    return `<div class="brand-mark"><img src="${esc(logoUrl)}" alt="${esc(title)}" /></div>`;
+  }
+  return `<div class="brand-mark">${esc(initials(title))}</div>`;
+}
+
 function renderLogin(branding = {}) {
   const app = document.getElementById('app');
-  const title = branding.crm_title || 'PulseCRM';
-  const company = branding.company_name || 'Company CRM';
+  const title = branding.crm_title || 'AmpEdge CRM';
+  const company = branding.company_name || 'AmpEdge Solution';
 
   app.innerHTML = `
     <div class="login-page">
       <div class="login-card">
         <div style="display:flex;align-items:center;gap:12px;margin-bottom:18px">
-          <div class="brand-mark">${esc(initials(title))}</div>
+          ${renderBrandMark(title, branding.logo_url)}
           <div>
             <h2 style="margin:0;font-size:20px">${esc(title)}</h2>
             <div style="font-size:12px;color:var(--text-muted)">${esc(company)} · Internal Customer Platform</div>
@@ -166,7 +173,7 @@ function renderAppShell() {
     <div class="app-shell">
       <aside class="sidebar" id="sidebar">
         <div class="sidebar-brand">
-          <div class="brand-mark">${esc(initials(state.settings.crm_title))}</div>
+          ${renderBrandMark(state.settings.crm_title, state.settings.logo_url)}
           <div class="brand-meta">
             <div class="brand-title">${esc(state.settings.crm_title)}</div>
             <div class="brand-company">${esc(state.settings.company_name)}</div>

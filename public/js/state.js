@@ -1,9 +1,10 @@
 export const state = {
   user: null,
   settings: {
-    company_name: 'AmpEdge',
+    company_name: 'AmpEdge Solution',
     crm_title: 'AmpEdge CRM',
-    subdomain_url: 'https://crm.yourcompany.com',
+    subdomain_url: 'https://crm.ampedgesolution.com',
+    logo_url: '',
     currency_symbol: '₹',
     deal_stages: [],
   },

@@ -50,7 +50,7 @@ function getConfig(rootDir = path.resolve(__dirname, '..')) {
       'dev-only-company-crm-secret-change-in-production',
     sessionTtlHours: Number(process.env.SESSION_TTL_HOURS || 168),
     dbPath,
-    defaultCompanyName: process.env.COMPANY_NAME || 'AmpEdge',
+    defaultCompanyName: process.env.COMPANY_NAME || 'AmpEdge Solution',
     defaultCrmTitle: process.env.CRM_TITLE || 'AmpEdge CRM',
   };
 }

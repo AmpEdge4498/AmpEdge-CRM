@@ -33,9 +33,10 @@ function readSettingsMap(db) {
   const map = {};
   for (const row of rows) map[row.key] = row.value;
   return {
-    company_name: map.company_name || 'AmpEdge',
+    company_name: map.company_name || 'AmpEdge Solution',
     crm_title: map.crm_title || 'AmpEdge CRM',
-    subdomain_url: map.subdomain_url || 'https://crm.yourcompany.com',
+    subdomain_url: map.subdomain_url || 'https://crm.ampedgesolution.com',
+    logo_url: map.logo_url || '',
     currency_symbol: map.currency_symbol || '₹',
     deal_stages: map.deal_stages ? JSON.parse(map.deal_stages) : DEAL_STAGES,
   };
@@ -51,6 +52,7 @@ async function handleSettingsRoutes(ctx) {
       return sendJson(res, 200, {
         company_name: settings.company_name,
         crm_title: settings.crm_title,
+        logo_url: settings.logo_url,
       });
     }
     return sendJson(res, 200, { settings });
@@ -63,13 +65,16 @@ async function handleSettingsRoutes(ctx) {
     const body = await readJsonBody(req);
     const upsert = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
     if (body.company_name !== undefined) {
-      upsert.run('company_name', cleanStr(body.company_name, 140) || 'My Company');
+      upsert.run('company_name', cleanStr(body.company_name, 140) || 'AmpEdge Solution');
     }
     if (body.crm_title !== undefined) {
-      upsert.run('crm_title', cleanStr(body.crm_title, 80) || 'PulseCRM');
+      upsert.run('crm_title', cleanStr(body.crm_title, 80) || 'AmpEdge CRM');
     }
     if (body.subdomain_url !== undefined) {
       upsert.run('subdomain_url', cleanStr(body.subdomain_url, 240));
+    }
+    if (body.logo_url !== undefined) {
+      upsert.run('logo_url', cleanStr(body.logo_url, 300));
     }
     if (body.currency_symbol !== undefined) {
       upsert.run('currency_symbol', cleanStr(body.currency_symbol, 8) || '₹');

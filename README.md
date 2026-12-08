@@ -1,6 +1,6 @@
-# PulseCRM — Custom Company CRM
+# AmpEdge CRM — AmpEdge Solution
 
-A self-hosted, full-stack CRM inspired by **Salesforce**, **Zoho CRM**, and **Bitrix24**, built for internal company customer operations and ready to deploy on your own subdomain (for example, `https://crm.yourcompany.com`).
+A self-hosted, full-stack CRM inspired by **Salesforce**, **Zoho CRM**, and **Bitrix24**, built for **AmpEdge Solution**'s internal customer operations and ready to deploy on your own subdomain (for example, `https://crm.ampedgesolution.com`).
 
 ## Features Implemented
 

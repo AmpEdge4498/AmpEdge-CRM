@@ -150,9 +150,10 @@ function seedDatabase(db, config) {
   const insertSetting = db.prepare(
     'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)'
   );
-  insertSetting.run('company_name', config.defaultCompanyName || 'AmpEdge');
+  insertSetting.run('company_name', config.defaultCompanyName || 'AmpEdge Solution');
   insertSetting.run('crm_title', config.defaultCrmTitle || 'AmpEdge CRM');
-  insertSetting.run('subdomain_url', config.appUrl || 'https://crm.yourcompany.com');
+  insertSetting.run('subdomain_url', config.appUrl || 'https://crm.ampedgesolution.com');
+  insertSetting.run('logo_url', '');
   insertSetting.run('currency_symbol', '₹');
   insertSetting.run('deal_stages', JSON.stringify(DEAL_STAGES));
 
