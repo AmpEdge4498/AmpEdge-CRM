@@ -8,8 +8,10 @@ const { logSecurityEvent } = require('../db');
 const {
   RateLimiter,
   buildOtpAuthUri,
+  generateRecoveryCodes,
   generateTotpSecret,
   getClientIp,
+  hashRecoveryCode,
   validatePasswordStrength,
   verifyTotpCode,
 } = require('../security');
@@ -88,16 +90,41 @@ async function handleAuthRoutes(ctx) {
       if (!totpCode) {
         return sendJson(res, 200, { requires_2fa: true });
       }
-      if (!verifyTotpCode(row.totp_secret, totpCode)) {
+      let twofaOk = verifyTotpCode(row.totp_secret, totpCode);
+      let usedRecovery = false;
+      if (!twofaOk) {
+        const storedHashes = JSON.parse(row.totp_recovery_hashes || '[]');
+        const candidateHash = hashRecoveryCode(totpCode);
+        const matchIdx = storedHashes.indexOf(candidateHash);
+        if (matchIdx !== -1) {
+          storedHashes.splice(matchIdx, 1);
+          db.prepare('UPDATE users SET totp_recovery_hashes = ? WHERE id = ?').run(
+            JSON.stringify(storedHashes),
+            row.id
+          );
+          twofaOk = true;
+          usedRecovery = true;
+        }
+      }
+      if (!twofaOk) {
         const attempts = loginLimiter.hit(rateKey);
         logSecurityEvent(db, {
           userId: row.id,
           email,
           event: '2FA_FAILED',
           ip,
-          detail: `Invalid 2FA authenticator code (attempt ${attempts}/5).`,
+          detail: `Invalid 2FA authenticator or recovery code (attempt ${attempts}/5).`,
         });
-        return sendError(res, 401, 'Invalid 2FA authenticator code');
+        return sendError(res, 401, 'Invalid 2FA authenticator or recovery code');
+      }
+      if (usedRecovery) {
+        logSecurityEvent(db, {
+          userId: row.id,
+          email,
+          event: '2FA_RECOVERY_USED',
+          ip,
+          detail: 'Authenticated using a one-time 2FA backup recovery code.',
+        });
       }
     }
 
@@ -205,16 +232,21 @@ async function handleAuthRoutes(ctx) {
     if (!verifyTotpCode(row.totp_secret, code)) {
       return sendError(res, 400, 'Invalid 6-digit authenticator code');
     }
-    db.prepare('UPDATE users SET totp_enabled = 1 WHERE id = ?').run(user.id);
+    const recoveryCodes = generateRecoveryCodes(8);
+    const recoveryHashes = recoveryCodes.map(hashRecoveryCode);
+    db.prepare('UPDATE users SET totp_enabled = 1, totp_recovery_hashes = ? WHERE id = ?').run(
+      JSON.stringify(recoveryHashes),
+      user.id
+    );
     logSecurityEvent(db, {
       userId: user.id,
       email: user.email,
       event: '2FA_ENABLED',
       ip,
-      detail: 'Enabled TOTP two-factor authentication.',
+      detail: 'Enabled TOTP two-factor authentication and generated 8 backup recovery codes.',
     });
     const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
-    return sendJson(res, 200, { user: sanitizeUser(updated) });
+    return sendJson(res, 200, { user: sanitizeUser(updated), recovery_codes: recoveryCodes });
   }
 
   if (pathname === '/api/auth/2fa/disable' && method === 'POST') {
@@ -225,7 +257,7 @@ async function handleAuthRoutes(ctx) {
     if (!row || !verifyPassword(password, row.password_hash)) {
       return sendError(res, 401, 'Password verification failed');
     }
-    db.prepare("UPDATE users SET totp_enabled = 0, totp_secret = '' WHERE id = ?").run(user.id);
+    db.prepare("UPDATE users SET totp_enabled = 0, totp_secret = '', totp_recovery_hashes = '[]' WHERE id = ?").run(user.id);
     logSecurityEvent(db, {
       userId: user.id,
       email: user.email,

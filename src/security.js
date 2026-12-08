@@ -216,8 +216,24 @@ function applySecurityHeaders(req, res, config) {
   }
 }
 
+function generateRecoveryCodes(count = 8) {
+  const codes = [];
+  for (let i = 0; i < count; i++) {
+    const raw = crypto.randomBytes(4).toString('hex').toUpperCase();
+    codes.push(`${raw.slice(0, 4)}-${raw.slice(4, 8)}`);
+  }
+  return codes;
+}
+
+function hashRecoveryCode(code) {
+  const normalized = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return crypto.createHash('sha256').update(normalized).digest('hex');
+}
+
 module.exports = {
   generateTotpSecret,
+  generateRecoveryCodes,
+  hashRecoveryCode,
   decodeBase32,
   verifyTotpCode,
   computeHotp,

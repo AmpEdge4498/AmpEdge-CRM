@@ -221,6 +221,8 @@ test('Security controls: headers, CSRF, brute-force lockout, token rotation, TOT
     });
     assert.equal(enable2fa.res.status, 200);
     assert.equal(enable2fa.json.user.totp_enabled, true);
+    assert.equal(enable2fa.json.recovery_codes.length, 8);
+    const recoveryCode = enable2fa.json.recovery_codes[0];
 
     const challenge = await apiFetch(baseUrl, '/api/auth/login', {
       method: 'POST',
@@ -242,7 +244,51 @@ test('Security controls: headers, CSRF, brute-force lockout, token rotation, TOT
     assert.equal(login2fa.res.status, 200);
     assert.equal(login2fa.json.user.totp_enabled, true);
 
-    // 6. Audit logs capture security events
+    // One-time recovery code works once and cannot be reused
+    const loginRecovery = await apiFetch(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'admin@company.com',
+        password: 'StrongPass@2026!',
+        totp_code: recoveryCode,
+      }),
+    });
+    assert.equal(loginRecovery.res.status, 200);
+
+    const reuseRecovery = await apiFetch(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'admin@company.com',
+        password: 'StrongPass@2026!',
+        totp_code: recoveryCode,
+      }),
+    });
+    assert.equal(reuseRecovery.res.status, 401);
+
+    // 6. Custom fields + require_2fa settings
+    const updSettings = await apiFetch(baseUrl, '/api/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: newCookie },
+      body: JSON.stringify({
+        require_2fa: true,
+        custom_fields: [{ entity: 'leads', label: 'GSTIN', type: 'text' }],
+      }),
+    });
+    assert.equal(updSettings.res.status, 200);
+    assert.equal(updSettings.json.settings.require_2fa, true);
+    assert.equal(updSettings.json.settings.custom_fields[0].key, 'gstin');
+
+    const leadWithCustom = await apiFetch(baseUrl, '/api/leads', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: newCookie },
+      body: JSON.stringify({ name: 'Custom Lead', cf_gstin: '27AAACR5055K1Z7' }),
+    });
+    assert.equal(leadWithCustom.res.status, 201);
+    assert.match(leadWithCustom.json.item.custom_fields_json, /27AAACR5055K1Z7/);
+
+    // 7. Audit logs capture security events
     const audit = await apiFetch(baseUrl, '/api/security/audit-logs', {
       headers: { Cookie: newCookie },
     });
@@ -251,6 +297,8 @@ test('Security controls: headers, CSRF, brute-force lockout, token rotation, TOT
     assert.ok(events.includes('LOGIN_LOCKED'));
     assert.ok(events.includes('PASSWORD_CHANGED'));
     assert.ok(events.includes('2FA_ENABLED'));
+    assert.ok(events.includes('2FA_RECOVERY_USED'));
+    assert.ok(events.includes('SETTINGS_UPDATED'));
   } finally {
     db.close();
     await new Promise((resolve) => server.close(resolve));

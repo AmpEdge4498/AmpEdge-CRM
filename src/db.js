@@ -171,6 +171,8 @@ function seedDatabase(db, config) {
   insertSetting.run('subdomain_url', config.appUrl || 'https://crm.ampedgesolution.com');
   insertSetting.run('logo_url', '/assets/ampedge-logo.png');
   insertSetting.run('currency_symbol', '₹');
+  insertSetting.run('require_2fa', 'false');
+  insertSetting.run('custom_fields', JSON.stringify([]));
   insertSetting.run('deal_stages', JSON.stringify(DEAL_STAGES));
 
   const insertUser = db.prepare(
@@ -451,6 +453,17 @@ function ensureSecurityMigrations(db) {
   }
   if (!cols.has('last_login_at')) {
     db.exec("ALTER TABLE users ADD COLUMN last_login_at TEXT DEFAULT '';");
+  }
+  if (!cols.has('totp_recovery_hashes')) {
+    db.exec("ALTER TABLE users ADD COLUMN totp_recovery_hashes TEXT DEFAULT '[]';");
+  }
+  for (const tbl of ['leads', 'accounts', 'contacts', 'deals']) {
+    const tCols = new Set(
+      db.prepare(`PRAGMA table_info(${tbl})`).all().map((c) => c.name)
+    );
+    if (!tCols.has('custom_fields_json')) {
+      db.exec(`ALTER TABLE ${tbl} ADD COLUMN custom_fields_json TEXT DEFAULT '{}';`);
+    }
   }
 }
 

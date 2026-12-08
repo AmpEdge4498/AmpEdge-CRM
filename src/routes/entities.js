@@ -9,6 +9,26 @@ function logActivity(db, entityType, entityId, type, summary, userId) {
   ).run(entityType, entityId, type, summary, userId || null);
 }
 
+function serializeCustomFields(body, existing) {
+  let base = {};
+  try {
+    base = existing?.custom_fields_json ? JSON.parse(existing.custom_fields_json) : {};
+  } catch {
+    base = {};
+  }
+  if (body.custom_fields && typeof body.custom_fields === 'object') {
+    for (const [k, v] of Object.entries(body.custom_fields)) {
+      base[cleanStr(k, 40)] = cleanStr(v, 300);
+    }
+  }
+  for (const [k, v] of Object.entries(body)) {
+    if (k.startsWith('cf_')) {
+      base[cleanStr(k.slice(3), 40)] = cleanStr(v, 300);
+    }
+  }
+  return JSON.stringify(base);
+}
+
 const ENTITY_CONFIG = {
   leads: {
     singular: 'lead',
@@ -36,6 +56,7 @@ const ENTITY_CONFIG = {
       estimated_value: Math.max(0, toFloat(body.estimated_value ?? existing?.estimated_value, 0)),
       notes: cleanStr(body.notes ?? existing?.notes, 2000),
       owner_id: toInt(body.owner_id ?? existing?.owner_id, user.id),
+      custom_fields_json: serializeCustomFields(body, existing),
     }),
     validate: (data) => (!data.name ? 'Lead name is required' : null),
   },
@@ -66,6 +87,7 @@ const ENTITY_CONFIG = {
       address: cleanStr(body.address ?? existing?.address, 300),
       notes: cleanStr(body.notes ?? existing?.notes, 2000),
       owner_id: toInt(body.owner_id ?? existing?.owner_id, user.id),
+      custom_fields_json: serializeCustomFields(body, existing),
     }),
     validate: (data) => (!data.name ? 'Account name is required' : null),
   },
@@ -96,6 +118,7 @@ const ENTITY_CONFIG = {
       lifecycle_stage: cleanStr(body.lifecycle_stage ?? existing?.lifecycle_stage ?? 'Customer', 60),
       notes: cleanStr(body.notes ?? existing?.notes, 2000),
       owner_id: toInt(body.owner_id ?? existing?.owner_id, user.id),
+      custom_fields_json: serializeCustomFields(body, existing),
     }),
     validate: (data) => (!data.first_name ? 'First name is required' : null),
   },
@@ -143,6 +166,7 @@ const ENTITY_CONFIG = {
         expected_close_date: cleanStr(body.expected_close_date ?? existing?.expected_close_date, 30),
         notes: cleanStr(body.notes ?? existing?.notes, 2000),
         owner_id: toInt(body.owner_id ?? existing?.owner_id, user.id),
+        custom_fields_json: serializeCustomFields(body, existing),
       };
     },
     validate: (data) => (!data.title ? 'Deal title is required' : null),

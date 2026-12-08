@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { esc, formatDate, initials, state } from '../state.js';
+import { esc, initials, state } from '../state.js';
 import { badgeClass } from '../schemas.js';
 import { closeModal, openModal, showToast } from '../ui.js';
 
@@ -11,11 +11,13 @@ export async function renderSettings(container, onBrandingUpdated) {
     isAdmin ? api.get('/api/security/audit-logs') : Promise.resolve(null),
   ]);
 
+  const customFields = settings.custom_fields || [];
+
   container.innerHTML = `
     <div class="page-header">
       <div>
         <h1 class="page-title">Workspace, Security & Subdomain Settings</h1>
-        <p class="page-subtitle">Manage AmpEdge Solution branding, 2FA security, session controls, team permissions, and audit logs</p>
+        <p class="page-subtitle">Manage AmpEdge Solution branding, 2FA security, custom fields, team permissions, and audit logs</p>
       </div>
     </div>
 
@@ -32,7 +34,7 @@ export async function renderSettings(container, onBrandingUpdated) {
     <div class="dashboard-grid">
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">Branding & Subdomain Configuration</h3>
+          <h3 class="card-title">Branding, Subdomain & 2FA Policy</h3>
           ${isAdmin ? '<span class="badge badge-green">Admin Editable</span>' : '<span class="badge badge-slate">Read Only</span>'}
         </div>
         <div class="card-body">
@@ -57,6 +59,12 @@ export async function renderSettings(container, onBrandingUpdated) {
               <label class="form-label">Company Logo URL / Path</label>
               <input class="input" name="logo_url" value="${esc(settings.logo_url || '')}" placeholder="/assets/ampedge-logo.png" ${isAdmin ? '' : 'disabled'} />
             </div>
+            <div class="form-field full">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                <input type="checkbox" name="require_2fa" ${settings.require_2fa ? 'checked' : ''} ${isAdmin ? '' : 'disabled'} />
+                <span class="form-label" style="margin:0">Require 2FA Authenticator for all team members</span>
+              </label>
+            </div>
             ${
               isAdmin
                 ? `<div class="form-field full" style="flex-direction:row;justify-content:flex-end;margin-top:6px">
@@ -77,7 +85,7 @@ export async function renderSettings(container, onBrandingUpdated) {
         </div>
         <div class="card-body" style="display:flex;flex-direction:column;gap:12px">
           <div style="font-size:13px;color:var(--text-secondary)">
-            Protect <strong>${esc(state.user.email)}</strong> with an authenticator app (Google Authenticator / Authy), strong password rotation, and session revocation.
+            Protect <strong>${esc(state.user.email)}</strong> with an authenticator app + 8 one-time recovery codes, strong password rotation, and session revocation.
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:8px">
             ${
@@ -88,7 +96,17 @@ export async function renderSettings(container, onBrandingUpdated) {
             <button class="btn btn-secondary btn-sm" id="change-pw-btn">Change Password</button>
             <button class="btn btn-danger btn-sm" id="logout-all-btn">Sign Out All Devices</button>
           </div>
-          <hr style="border:none;border-top:1px solid var(--border-color);margin:4px 0" />
+          ${
+            isAdmin && auditData
+              ? `<div style="background:var(--bg-subtle);border:1px solid var(--border-color);border-radius:8px;padding:10px 12px;font-size:12px;display:grid;gap:4px">
+                  <div><strong>Security Posture:</strong></div>
+                  <div>✓ Brute-force lockout (5 attempts) & IP rate limiting active</div>
+                  <div>✓ Strict CSP, CSRF Origin check, and HttpOnly cookies active</div>
+                  <div>${auditData.posture.default_session_secret ? '⚠ Set custom SESSION_SECRET in .env' : '✓ Cryptographic SESSION_SECRET configured'}</div>
+                </div>`
+              : ''
+          }
+          <hr style="border:none;border-top:1px solid var(--border-color);margin:2px 0" />
           <div style="font-size:12px;font-weight:600;color:var(--text-secondary)">Data Backups (CSV Export)</div>
           <div style="display:flex;flex-wrap:wrap;gap:8px">
             <a class="btn btn-secondary btn-sm" href="/api/export/leads">Leads</a>
@@ -101,6 +119,36 @@ export async function renderSettings(container, onBrandingUpdated) {
         </div>
       </div>
     </div>
+
+    ${
+      isAdmin
+        ? `<div class="card" style="margin-top:16px">
+            <div class="card-header">
+              <h3 class="card-title">Custom CRM Fields</h3>
+              <button class="btn btn-primary btn-sm" id="add-cf-btn">+ Add Custom Field</button>
+            </div>
+            <div class="card-body">
+              ${
+                customFields.length
+                  ? `<div style="display:flex;flex-wrap:wrap;gap:8px">
+                      ${customFields
+                        .map(
+                          (cf, idx) => `
+                        <div class="user-chip" style="padding:5px 10px">
+                          <span class="badge badge-blue" style="text-transform:uppercase">${esc(cf.entity)}</span>
+                          <strong>${esc(cf.label)}</strong>
+                          <span style="font-size:11px;color:var(--text-muted)">(${esc(cf.type)})</span>
+                          <button class="btn btn-ghost btn-sm" data-del-cf="${idx}" style="padding:0 4px">✕</button>
+                        </div>`
+                        )
+                        .join('')}
+                    </div>`
+                  : '<div style="color:var(--text-muted);font-size:13px">No custom fields added yet. Add company-specific fields (e.g. GSTIN, City, Renewal Date) for Leads, Deals, Contacts, or Accounts.</div>'
+              }
+            </div>
+          </div>`
+        : ''
+    }
 
     <div class="card" style="margin-top:16px">
       <div class="card-header">
@@ -195,7 +243,6 @@ export async function renderSettings(container, onBrandingUpdated) {
     }
   `;
 
-  // Personal security controls (available to every signed-in user)
   container.querySelector('#change-pw-btn').onclick = () => {
     openModal({
       title: 'Change Password',
@@ -264,7 +311,26 @@ export async function renderSettings(container, onBrandingUpdated) {
               state.user = res.user;
               showToast('2FA enabled on your account');
               closeModal();
-              await renderSettings(container, onBrandingUpdated);
+              if (res.recovery_codes?.length) {
+                openModal({
+                  title: 'Save Your 2FA Backup Recovery Codes',
+                  submitLabel: 'I Have Saved These Codes',
+                  bodyHtml: `
+                    <p style="margin-top:0;color:var(--text-secondary)">
+                      Store these <strong>8 one-time recovery codes</strong> safely. You can use any code at login if you lose access to your authenticator app.
+                    </p>
+                    <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;background:var(--bg-subtle);padding:12px;border-radius:8px;border:1px solid var(--border-color);font-family:var(--font-mono);font-size:13px">
+                      ${res.recovery_codes.map((c) => `<div>${esc(c)}</div>`).join('')}
+                    </div>
+                  `,
+                  onSubmit: async () => {
+                    closeModal();
+                    await renderSettings(container, onBrandingUpdated);
+                  },
+                });
+              } else {
+                await renderSettings(container, onBrandingUpdated);
+              }
             } catch (err) {
               showToast(err.message, 'error');
             }
@@ -307,8 +373,10 @@ export async function renderSettings(container, onBrandingUpdated) {
     container.querySelector('#settings-form').onsubmit = async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
+      const payload = Object.fromEntries(fd.entries());
+      payload.require_2fa = e.target.require_2fa.checked;
       try {
-        const res = await api.patch('/api/settings', Object.fromEntries(fd.entries()));
+        const res = await api.patch('/api/settings', payload);
         state.settings = res.settings;
         showToast('Workspace settings saved');
         if (onBrandingUpdated) await onBrandingUpdated();
@@ -316,6 +384,65 @@ export async function renderSettings(container, onBrandingUpdated) {
         showToast(err.message, 'error');
       }
     };
+
+    container.querySelector('#add-cf-btn').onclick = () => {
+      openModal({
+        title: 'Add Custom CRM Field',
+        submitLabel: 'Add Field',
+        bodyHtml: `
+          <div class="form-grid">
+            <div class="form-field">
+              <label class="form-label">Module</label>
+              <select class="select" name="entity">
+                <option value="leads">Leads</option>
+                <option value="deals">Deals</option>
+                <option value="contacts">Contacts</option>
+                <option value="accounts">Accounts</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label class="form-label">Field Type</label>
+              <select class="select" name="type">
+                <option value="text">Text</option>
+                <option value="number">Number</option>
+                <option value="date">Date</option>
+              </select>
+            </div>
+            <div class="form-field full">
+              <label class="form-label">Field Label (e.g. GSTIN, City, Renewal Date)</label>
+              <input class="input" name="label" required />
+            </div>
+          </div>
+        `,
+        onSubmit: async (payload) => {
+          try {
+            const nextFields = [...customFields, payload];
+            const res = await api.patch('/api/settings', { custom_fields: nextFields });
+            state.settings = res.settings;
+            showToast('Custom field added');
+            closeModal();
+            await renderSettings(container, onBrandingUpdated);
+          } catch (err) {
+            showToast(err.message, 'error');
+          }
+        },
+      });
+    };
+
+    container.querySelectorAll('[data-del-cf]').forEach((btn) => {
+      btn.onclick = async () => {
+        const idx = Number(btn.dataset.delCf);
+        const nextFields = customFields.filter((_, i) => i !== idx);
+        try {
+          const res = await api.patch('/api/settings', { custom_fields: nextFields });
+          state.settings = res.settings;
+          showToast('Custom field removed');
+          await renderSettings(container, onBrandingUpdated);
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      };
+    });
 
     container.querySelector('#add-user-btn').onclick = () => {
       openModal({

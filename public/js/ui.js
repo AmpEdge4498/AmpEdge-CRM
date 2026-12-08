@@ -59,11 +59,20 @@ export function openEntityFormModal(entity, existingItem, onSaved) {
   };
   const title = existingItem ? `Edit ${labelMap[entity]}` : `New ${labelMap[entity]}`;
 
+  let existingCustom = {};
+  try {
+    existingCustom = existingItem?.custom_fields_json ? JSON.parse(existingItem.custom_fields_json) : {};
+  } catch {
+    existingCustom = {};
+  }
+
   const bodyHtml = `
     <div class="form-grid">
       ${fields
         .map((f) => {
-          const val = existingItem?.[f.key] ?? (f.key === 'owner_id' || f.key === 'assigned_to' ? state.user.id : '');
+          const val = f.customKey
+            ? (existingCustom[f.customKey] ?? '')
+            : (existingItem?.[f.key] ?? (f.key === 'owner_id' || f.key === 'assigned_to' ? state.user.id : ''));
           const fullClass = f.full ? 'full' : '';
           const reqAttr = f.required ? 'required' : '';
           if (f.type === 'select') {
@@ -150,8 +159,18 @@ export async function openEntityDrawer(entity, id, onChanged) {
       item.name ||
       `${item.first_name || ''} ${item.last_name || ''}`.trim();
 
+    let customEntries = [];
+    try {
+      const parsedCf = item.custom_fields_json ? JSON.parse(item.custom_fields_json) : {};
+      customEntries = Object.entries(parsedCf)
+        .filter(([, v]) => v !== '' && v !== null && v !== undefined)
+        .map(([k, v]) => `<div class="kv-key">${esc(k.replace(/_/g, ' '))}</div><div>${esc(v)}</div>`);
+    } catch {
+      customEntries = [];
+    }
+
     const detailRows = Object.entries(item)
-      .filter(([k]) => !['id', 'owner_id', 'assigned_to', 'created_by', 'account_id', 'contact_id'].includes(k))
+      .filter(([k]) => !['id', 'owner_id', 'assigned_to', 'created_by', 'account_id', 'contact_id', 'custom_fields_json'].includes(k))
       .map(([k, v]) => {
         if (v === null || v === '') return '';
         let formatted = esc(v);
@@ -163,6 +182,7 @@ export async function openEntityDrawer(entity, id, onChanged) {
         }
         return `<div class="kv-key">${esc(k.replace(/_/g, ' '))}</div><div>${formatted}</div>`;
       })
+      .concat(customEntries)
       .join('');
 
     root.innerHTML = `

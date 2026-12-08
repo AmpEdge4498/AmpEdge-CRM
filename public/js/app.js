@@ -75,8 +75,8 @@ function renderLogin(branding = {}) {
             <input class="input" type="password" name="password" placeholder="••••••••" required />
           </div>
           <div class="form-field" id="twofa-field" hidden>
-            <label class="form-label">2FA Authenticator Code (6 digits)</label>
-            <input class="input" type="text" name="totp_code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" />
+            <label class="form-label">2FA Authenticator or Recovery Code</label>
+            <input class="input" type="text" name="totp_code" maxlength="12" placeholder="123456 or ABCD-1234" />
           </div>
           <button type="submit" class="btn btn-primary" style="margin-top:4px;padding:10px">Sign In to CRM</button>
         </form>
@@ -240,6 +240,15 @@ function renderAppShell() {
           </div>
         </header>
 
+        ${
+          state.settings.require_2fa && !state.user.totp_enabled
+            ? `<div style="background:var(--warning-soft);border-bottom:1px solid var(--warning);padding:10px 22px;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13px;color:#92400e">
+                <span><strong>2FA Required by Admin Policy:</strong> Enable two-factor authentication on your account to stay compliant.</span>
+                <button class="btn btn-primary btn-sm" id="banner-enable-2fa">Set Up 2FA</button>
+              </div>`
+            : ''
+        }
+
         <main class="content-body" id="view-container"></main>
       </div>
     </div>
@@ -248,6 +257,14 @@ function renderAppShell() {
   app.querySelector('#mobile-menu-btn').onclick = () => {
     app.querySelector('#sidebar').classList.toggle('open');
   };
+
+  const banner2fa = app.querySelector('#banner-enable-2fa');
+  if (banner2fa) {
+    banner2fa.onclick = () => {
+      state.currentView = 'settings';
+      renderCurrentView();
+    };
+  }
 
   app.querySelectorAll('[data-nav]').forEach((btn) => {
     btn.onclick = () => {

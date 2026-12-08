@@ -1,4 +1,4 @@
-# Caddyfile for automatic HTTPS on your company subdomain
-crm.yourcompany.com {
-    reverse_proxy 127.0.0.1:4000
+# Caddyfile for automatic HTTPS on your AmpEdge Solution subdomain
+crm.ampedgesolution.com {
+    reverse_proxy crm:4000
 }

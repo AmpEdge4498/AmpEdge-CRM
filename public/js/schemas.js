@@ -141,5 +141,14 @@ export function getEntityFields(entity) {
     ],
   };
 
-  return map[entity] || [];
+  const base = map[entity] || [];
+  const custom = (state.settings.custom_fields || [])
+    .filter((cf) => cf.entity === entity)
+    .map((cf) => ({
+      key: `cf_${cf.key}`,
+      customKey: cf.key,
+      label: cf.label,
+      type: cf.type || 'text',
+    }));
+  return [...base, ...custom];
 }

@@ -39,6 +39,8 @@ function readSettingsMap(db) {
     subdomain_url: map.subdomain_url || 'https://crm.ampedgesolution.com',
     logo_url: map.logo_url || '/assets/ampedge-logo.png',
     currency_symbol: map.currency_symbol || '₹',
+    require_2fa: map.require_2fa === 'true',
+    custom_fields: map.custom_fields ? JSON.parse(map.custom_fields) : [],
     deal_stages: map.deal_stages ? JSON.parse(map.deal_stages) : DEAL_STAGES,
   };
 }
@@ -88,6 +90,43 @@ async function handleSettingsRoutes(ctx) {
     if (body.currency_symbol !== undefined) {
       upsert.run('currency_symbol', cleanStr(body.currency_symbol, 8) || '₹');
     }
+    if (body.require_2fa !== undefined) {
+      upsert.run('require_2fa', body.require_2fa ? 'true' : 'false');
+    }
+    if (Array.isArray(body.custom_fields)) {
+      const sanitizedFields = body.custom_fields
+        .filter((f) => f && f.entity && f.label)
+        .slice(0, 40)
+        .map((f) => ({
+          entity: ['leads', 'deals', 'contacts', 'accounts'].includes(f.entity) ? f.entity : 'leads',
+          key: cleanStr(f.key || f.label.toLowerCase().replace(/[^a-z0-9]+/g, '_'), 40),
+          label: cleanStr(f.label, 60),
+          type: ['text', 'number', 'date'].includes(f.type) ? f.type : 'text',
+        }))
+        .filter((f) => f.key);
+      upsert.run('custom_fields', JSON.stringify(sanitizedFields));
+    }
+    if (Array.isArray(body.deal_stages) && body.deal_stages.length >= 2) {
+      const sanitizedStages = body.deal_stages
+        .filter((s) => s && s.key && s.label)
+        .slice(0, 12)
+        .map((s) => ({
+          key: cleanStr(s.key, 40),
+          label: cleanStr(s.label, 50),
+          probability: Math.min(100, Math.max(0, Number(s.probability || 0))),
+          color: /^#[0-9a-fA-F]{6}$/.test(String(s.color || '')) ? s.color : '#1351d8',
+        }));
+      if (sanitizedStages.length >= 2) {
+        upsert.run('deal_stages', JSON.stringify(sanitizedStages));
+      }
+    }
+    logSecurityEvent(db, {
+      userId: user.id,
+      email: user.email,
+      event: 'SETTINGS_UPDATED',
+      ip: getClientIp(req, ctx.config.trustProxy),
+      detail: 'Updated workspace configuration or security policies.',
+    });
     return sendJson(res, 200, { settings: readSettingsMap(db) });
   }
 
