@@ -150,6 +150,19 @@ CREATE TABLE IF NOT EXISTS security_audit_logs (
 
 CREATE INDEX IF NOT EXISTS idx_audit_created ON security_audit_logs(created_at DESC);
 
+CREATE TABLE IF NOT EXISTS email_otps (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  challenge_token TEXT NOT NULL UNIQUE,
+  otp_hash TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  expires_at INTEGER NOT NULL,
+  consumed INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_email_otps_user ON email_otps(user_id);
+
 CREATE INDEX IF NOT EXISTS idx_contacts_account ON contacts(account_id);
 CREATE INDEX IF NOT EXISTS idx_deals_stage ON deals(stage);
 CREATE INDEX IF NOT EXISTS idx_deals_account ON deals(account_id);
@@ -172,6 +185,8 @@ function seedDatabase(db, config) {
   insertSetting.run('logo_url', './assets/ampedge-logo.png');
   insertSetting.run('currency_symbol', '₹');
   insertSetting.run('require_2fa', 'false');
+  insertSetting.run('require_email_otp', 'true');
+  insertSetting.run('emailjs_config', JSON.stringify({ service_id: '', template_id: '', public_key: '' }));
   insertSetting.run('custom_fields', JSON.stringify([]));
   insertSetting.run('deal_stages', JSON.stringify(DEAL_STAGES));
 

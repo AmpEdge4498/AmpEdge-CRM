@@ -92,12 +92,48 @@ function renderLogin(branding = {}) {
           </div>
           <button type="submit" class="btn btn-primary" style="margin-top:4px;padding:10px">Sign In to CRM</button>
         </form>
+
+        <form id="email-otp-form" style="display:none;flex-direction:column;gap:12px">
+          <div style="background:var(--primary-soft);border:1px solid #bfdbfe;border-radius:8px;padding:10px 12px;font-size:13px;color:var(--text-primary)">
+            We sent a 6-digit verification code to <strong id="otp-masked-email"></strong>. Enter it below to access the CRM.
+          </div>
+          <div id="otp-preview-notice" hidden style="background:var(--warning-soft);border:1px solid var(--warning);border-radius:8px;padding:10px 12px;font-size:12px;color:#92400e"></div>
+          <div class="form-field">
+            <label class="form-label">Email Verification OTP (6 digits)</label>
+            <input class="input" type="text" name="otp_code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" style="font-size:18px;letter-spacing:4px;text-align:center;font-weight:700" required />
+          </div>
+          <button type="submit" class="btn btn-primary" style="padding:10px">Verify OTP & Enter CRM</button>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <button type="button" class="btn btn-secondary btn-sm" id="resend-otp-btn">Resend OTP</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="back-to-login-btn">← Back</button>
+          </div>
+        </form>
       </div>
     </div>
   `;
 
   const form = app.querySelector('#login-form');
+  const otpForm = app.querySelector('#email-otp-form');
   const twofaField = app.querySelector('#twofa-field');
+  const maskedEmailEl = app.querySelector('#otp-masked-email');
+  const previewNoticeEl = app.querySelector('#otp-preview-notice');
+  let activeChallengeToken = '';
+
+  function showEmailOtpStep(res) {
+    activeChallengeToken = res.challenge_token;
+    maskedEmailEl.textContent = res.masked_email || form.email.value;
+    if (res.preview_otp) {
+      previewNoticeEl.hidden = false;
+      previewNoticeEl.innerHTML = `<strong>Email Delivery Not Connected Yet:</strong> Preview OTP is <code>${esc(res.preview_otp)}</code>. Connect EmailJS (in Settings) or SMTP (<code>.env</code>) for automatic inbox delivery.`;
+    } else {
+      previewNoticeEl.hidden = true;
+      previewNoticeEl.textContent = '';
+    }
+    form.style.display = 'none';
+    otpForm.style.display = 'flex';
+    otpForm.otp_code.value = '';
+    otpForm.otp_code.focus();
+  }
 
   form.onsubmit = async (e) => {
     e.preventDefault();
@@ -114,7 +150,12 @@ function renderLogin(branding = {}) {
         twofaField.hidden = false;
         form.totp_code.required = true;
         form.totp_code.focus();
-        showToast('Enter your 6-digit authenticator code to finish signing in');
+        showToast('Enter your 6-digit authenticator code to continue');
+        return;
+      }
+      if (res.requires_email_otp) {
+        showEmailOtpStep(res);
+        showToast(res.preview_otp ? 'Email OTP generated (connect EmailJS/SMTP for inbox delivery)' : 'OTP sent to your email');
         return;
       }
       state.user = res.user;
@@ -123,6 +164,39 @@ function renderLogin(branding = {}) {
     } catch (err) {
       showToast(err.message, 'error');
     }
+  };
+
+  otpForm.onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const res = await api.post('/api/auth/verify-email-otp', {
+        challenge_token: activeChallengeToken,
+        otp_code: otpForm.otp_code.value.trim(),
+      });
+      state.user = res.user;
+      await refreshLookups();
+      renderAppShell();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  app.querySelector('#resend-otp-btn').onclick = async () => {
+    try {
+      const res = await api.post('/api/auth/resend-email-otp', {
+        challenge_token: activeChallengeToken,
+      });
+      showEmailOtpStep(res);
+      showToast('A fresh OTP has been dispatched');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  app.querySelector('#back-to-login-btn').onclick = () => {
+    activeChallengeToken = '';
+    otpForm.style.display = 'none';
+    form.style.display = 'flex';
   };
 }
 

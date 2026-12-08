@@ -306,3 +306,87 @@ test('Security controls: headers, CSRF, brute-force lockout, token rotation, TOT
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('Email OTP login verification: dispatch, wrong code rejection, resend, verify, and reuse rejection', async () => {
+  const sentEmails = [];
+  const { server, db } = createApp({
+    rootDir: path.resolve(__dirname, '..'),
+    dbPath: ':memory:',
+    appUrl: 'http://localhost',
+    sessionSecret: 'test-secret-key',
+    adminEmail: 'otpadmin@example.com',
+    adminPassword: 'OtpAdmin@123!',
+    emailSender: async (mail) => {
+      sentEmails.push(mail);
+    },
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    // 1. Login triggers Email OTP and does not issue session cookie yet
+    const login = await apiFetch(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'otpadmin@example.com', password: 'OtpAdmin@123!' }),
+    });
+    assert.equal(login.res.status, 200);
+    assert.equal(login.json.requires_email_otp, true);
+    assert.equal(login.res.headers.get('set-cookie'), null);
+    assert.equal(sentEmails.length, 1);
+    const firstOtp = sentEmails[0].otp;
+    assert.match(firstOtp, /^\d{6}$/);
+
+    // 2. Wrong OTP rejected
+    const wrong = await apiFetch(baseUrl, '/api/auth/verify-email-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        challenge_token: login.json.challenge_token,
+        otp_code: '000000',
+      }),
+    });
+    assert.equal(wrong.res.status, 401);
+
+    // 3. Resend OTP invalidates old OTP and sends a fresh one
+    const resend = await apiFetch(baseUrl, '/api/auth/resend-email-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ challenge_token: login.json.challenge_token }),
+    });
+    assert.equal(resend.res.status, 200);
+    assert.equal(sentEmails.length, 2);
+    const secondOtp = sentEmails[1].otp;
+
+    // 4. Verify fresh OTP grants authenticated session cookie
+    const verified = await apiFetch(baseUrl, '/api/auth/verify-email-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        challenge_token: resend.json.challenge_token,
+        otp_code: secondOtp,
+      }),
+    });
+    assert.equal(verified.res.status, 200);
+    assert.equal(verified.json.user.email, 'otpadmin@example.com');
+    const cookie = verified.res.headers.get('set-cookie')?.split(';')[0];
+    assert.ok(cookie);
+
+    const me = await apiFetch(baseUrl, '/api/auth/me', { headers: { Cookie: cookie } });
+    assert.equal(me.res.status, 200);
+
+    // 5. Reusing consumed OTP fails
+    const reuse = await apiFetch(baseUrl, '/api/auth/verify-email-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        challenge_token: resend.json.challenge_token,
+        otp_code: secondOtp,
+      }),
+    });
+    assert.equal(reuse.res.status, 401);
+  } finally {
+    db.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

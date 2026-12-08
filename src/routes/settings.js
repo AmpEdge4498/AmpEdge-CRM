@@ -40,6 +40,10 @@ function readSettingsMap(db) {
     logo_url: map.logo_url || './assets/ampedge-logo.png',
     currency_symbol: map.currency_symbol || '₹',
     require_2fa: map.require_2fa === 'true',
+    require_email_otp: map.require_email_otp !== 'false',
+    emailjs_config: map.emailjs_config
+      ? JSON.parse(map.emailjs_config)
+      : { service_id: '', template_id: '', public_key: '' },
     custom_fields: map.custom_fields ? JSON.parse(map.custom_fields) : [],
     deal_stages: map.deal_stages ? JSON.parse(map.deal_stages) : DEAL_STAGES,
   };
@@ -92,6 +96,17 @@ async function handleSettingsRoutes(ctx) {
     }
     if (body.require_2fa !== undefined) {
       upsert.run('require_2fa', body.require_2fa ? 'true' : 'false');
+    }
+    if (body.require_email_otp !== undefined) {
+      upsert.run('require_email_otp', body.require_email_otp ? 'true' : 'false');
+    }
+    if (body.emailjs_config && typeof body.emailjs_config === 'object') {
+      const cfg = {
+        service_id: cleanStr(body.emailjs_config.service_id || '', 80),
+        template_id: cleanStr(body.emailjs_config.template_id || '', 80),
+        public_key: cleanStr(body.emailjs_config.public_key || '', 120),
+      };
+      upsert.run('emailjs_config', JSON.stringify(cfg));
     }
     if (Array.isArray(body.custom_fields)) {
       const sanitizedFields = body.custom_fields

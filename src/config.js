@@ -58,6 +58,12 @@ function getConfig(rootDir = path.resolve(__dirname, '..')) {
     adminPasswordHash:
       process.env.ADMIN_PASSWORD_HASH ||
       '120000:4fc5aa755a9f5a8b07f5b82311bb2f58:23cd6e214df62e9afa2933785a9fe91538c37a5ca01b039a0bdff0819588ec0d',
+    smtpHost: process.env.SMTP_HOST || '',
+    smtpPort: Number(process.env.SMTP_PORT || 465),
+    smtpUser: process.env.SMTP_USER || '',
+    smtpPass: process.env.SMTP_PASS || '',
+    smtpFrom: process.env.SMTP_FROM || process.env.SMTP_USER || '',
+    emailOtpRequired: process.env.EMAIL_OTP_REQUIRED !== 'false',
   };
 }
 

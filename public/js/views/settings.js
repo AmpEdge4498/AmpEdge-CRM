@@ -65,6 +65,36 @@ export async function renderSettings(container, onBrandingUpdated) {
                 <span class="form-label" style="margin:0">Require 2FA Authenticator for all team members</span>
               </label>
             </div>
+            <div class="form-field full">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                <input type="checkbox" name="require_email_otp" ${settings.require_email_otp !== false ? 'checked' : ''} ${isAdmin ? '' : 'disabled'} />
+                <span class="form-label" style="margin:0">Require 6-digit Email OTP after password on every login</span>
+              </label>
+            </div>
+            <div class="form-field full" style="background:var(--bg-subtle);padding:12px;border-radius:8px;border:1px solid var(--border-color)">
+              <div style="font-size:12px;font-weight:700;margin-bottom:8px">Email OTP Delivery (EmailJS for GitHub Pages / SMTP for Node.js)</div>
+              <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">
+                ${
+                  auditData?.posture?.smtp_configured
+                    ? '✓ Server SMTP configured — OTP emails are sent directly from Node.js.'
+                    : 'To receive real OTP emails on GitHub Pages, create a free template on emailjs.com with variables <code>to_email</code>, <code>to_name</code>, <code>otp_code</code> and paste your IDs below (or set <code>SMTP_PASS</code> in Node <code>.env</code>).'
+                }
+              </div>
+              <div class="form-grid">
+                <div class="form-field">
+                  <label class="form-label">EmailJS Service ID</label>
+                  <input class="input" name="emailjs_service_id" value="${esc(settings.emailjs_config?.service_id || '')}" placeholder="service_xxxxxx" ${isAdmin ? '' : 'disabled'} />
+                </div>
+                <div class="form-field">
+                  <label class="form-label">EmailJS Template ID</label>
+                  <input class="input" name="emailjs_template_id" value="${esc(settings.emailjs_config?.template_id || '')}" placeholder="template_xxxxxx" ${isAdmin ? '' : 'disabled'} />
+                </div>
+                <div class="form-field full">
+                  <label class="form-label">EmailJS Public Key</label>
+                  <input class="input" name="emailjs_public_key" value="${esc(settings.emailjs_config?.public_key || '')}" placeholder="public_key_xxxxxx" ${isAdmin ? '' : 'disabled'} />
+                </div>
+              </div>
+            </div>
             ${
               isAdmin
                 ? `<div class="form-field full" style="flex-direction:row;justify-content:flex-end;margin-top:6px">
@@ -375,6 +405,15 @@ export async function renderSettings(container, onBrandingUpdated) {
       const fd = new FormData(e.target);
       const payload = Object.fromEntries(fd.entries());
       payload.require_2fa = e.target.require_2fa.checked;
+      payload.require_email_otp = e.target.require_email_otp.checked;
+      payload.emailjs_config = {
+        service_id: payload.emailjs_service_id || '',
+        template_id: payload.emailjs_template_id || '',
+        public_key: payload.emailjs_public_key || '',
+      };
+      delete payload.emailjs_service_id;
+      delete payload.emailjs_template_id;
+      delete payload.emailjs_public_key;
       try {
         const res = await api.patch('/api/settings', payload);
         state.settings = res.settings;

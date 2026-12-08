@@ -1,7 +1,7 @@
 // Browser-local fallback store used only when hosted on static-only GitHub Pages (*.github.io).
 // When running on the Node.js + SQLite server, api.js talks directly to the real backend APIs.
 
-const STORAGE_KEY = 'ampedge_crm_static_v2';
+const STORAGE_KEY = 'ampedge_crm_static_v3';
 const ADMIN_HASH =
   '120000:4fc5aa755a9f5a8b07f5b82311bb2f58:23cd6e214df62e9afa2933785a9fe91538c37a5ca01b039a0bdff0819588ec0d';
 
@@ -74,6 +74,8 @@ function createSeedStore() {
       logo_url: './assets/ampedge-logo.png',
       currency_symbol: '₹',
       require_2fa: false,
+      require_email_otp: true,
+      emailjs_config: { service_id: '', template_id: '', public_key: '' },
       custom_fields: [],
       deal_stages: DEFAULT_STAGES,
     },
@@ -154,6 +156,82 @@ export function isStaticPagesHost() {
   return window.location.hostname.endsWith('github.io');
 }
 
+function maskEmailAddress(email) {
+  const [local, domain] = String(email || '').split('@');
+  if (!domain) return email;
+  return `${local.slice(0, Math.min(2, local.length))}***@${domain}`;
+}
+
+async function sha256Hex(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(text)));
+  return bytesToHex(new Uint8Array(buf));
+}
+
+function randomSixDigitOtp() {
+  const arr = new Uint32Array(1);
+  crypto.getRandomValues(arr);
+  return String(100000 + (arr[0] % 900000));
+}
+
+async function dispatchStaticEmailOtp(store, found) {
+  const otp = randomSixDigitOtp();
+  const challengeToken = bytesToHex(crypto.getRandomValues(new Uint8Array(18)));
+  store.pendingOtp = {
+    userId: found.id,
+    challengeToken,
+    otpHash: await sha256Hex(otp),
+    attempts: 0,
+    expiresAt: Date.now() + 10 * 60 * 1000,
+  };
+
+  const ejs = store.settings.emailjs_config || {};
+  let emailDelivered = false;
+  if (ejs.service_id && ejs.template_id && ejs.public_key) {
+    const resp = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        service_id: ejs.service_id,
+        template_id: ejs.template_id,
+        user_id: ejs.public_key,
+        template_params: {
+          to_email: found.email,
+          to_name: found.name,
+          otp_code: otp,
+          app_name: store.settings.crm_title || 'AmpEdge CRM',
+        },
+      }),
+    });
+    if (!resp.ok) {
+      throw new Error('Failed to send OTP via EmailJS. Check your EmailJS IDs.');
+    }
+    emailDelivered = true;
+  }
+
+  store.auditLogs.unshift({
+    id: nextId(store.auditLogs),
+    event: 'EMAIL_OTP_SENT',
+    email: found.email,
+    ip_address: 'browser',
+    detail: emailDelivered
+      ? `Sent 6-digit OTP email to ${maskEmailAddress(found.email)} via EmailJS.`
+      : 'Generated OTP challenge (EmailJS not yet configured).',
+    created_at: new Date().toISOString().slice(0, 10),
+  });
+  saveStore(store);
+
+  const response = {
+    requires_email_otp: true,
+    challenge_token: challengeToken,
+    masked_email: maskEmailAddress(found.email),
+    expires_in_sec: 600,
+  };
+  if (!emailDelivered) {
+    response.preview_otp = otp;
+  }
+  return response;
+}
+
 export async function handleLocalRequest(method, path, body) {
   const store = loadStore();
   const url = new URL(path, 'http://local');
@@ -177,6 +255,11 @@ export async function handleLocalRequest(method, path, body) {
       saveStore(store);
       throw new Error('Invalid email or password');
     }
+
+    if (store.settings.require_email_otp !== false) {
+      return dispatchStaticEmailOtp(store, found);
+    }
+
     store.currentUserId = found.id;
     store.auditLogs.unshift({
       id: nextId(store.auditLogs),
@@ -188,6 +271,63 @@ export async function handleLocalRequest(method, path, body) {
     });
     saveStore(store);
     return { user: sanitizePublicUser(found) };
+  }
+
+  if (pathname === '/api/auth/verify-email-otp' && method === 'POST') {
+    const pending = store.pendingOtp;
+    const otpCode = String(body?.otp_code || '').trim();
+    if (!pending || pending.challengeToken !== body?.challenge_token) {
+      throw new Error('OTP session expired or invalid. Please sign in again.');
+    }
+    if (Date.now() > pending.expiresAt) {
+      store.pendingOtp = null;
+      saveStore(store);
+      throw new Error('Email OTP expired. Please request a new code.');
+    }
+    if (pending.attempts >= 5) {
+      store.pendingOtp = null;
+      saveStore(store);
+      throw new Error('Too many wrong OTP attempts. Please sign in again.');
+    }
+    const found = store.users.find((u) => u.id === pending.userId && u.is_active);
+    if (!found) throw new Error('Account unavailable');
+
+    if ((await sha256Hex(otpCode)) !== pending.otpHash) {
+      pending.attempts += 1;
+      store.auditLogs.unshift({
+        id: nextId(store.auditLogs),
+        event: 'EMAIL_OTP_FAILED',
+        email: found.email,
+        ip_address: 'browser',
+        detail: `Invalid email OTP attempt (${pending.attempts}/5).`,
+        created_at: new Date().toISOString().slice(0, 10),
+      });
+      saveStore(store);
+      throw new Error('Invalid email verification code');
+    }
+
+    store.pendingOtp = null;
+    store.currentUserId = found.id;
+    store.auditLogs.unshift({
+      id: nextId(store.auditLogs),
+      event: 'LOGIN_SUCCESS',
+      email: found.email,
+      ip_address: 'browser',
+      detail: 'Authenticated with password + Email OTP.',
+      created_at: new Date().toISOString().slice(0, 10),
+    });
+    saveStore(store);
+    return { user: sanitizePublicUser(found) };
+  }
+
+  if (pathname === '/api/auth/resend-email-otp' && method === 'POST') {
+    const pending = store.pendingOtp;
+    if (!pending || pending.challengeToken !== body?.challenge_token) {
+      throw new Error('OTP session expired. Please sign in again.');
+    }
+    const found = store.users.find((u) => u.id === pending.userId && u.is_active);
+    if (!found) throw new Error('Account unavailable');
+    return dispatchStaticEmailOtp(store, found);
   }
 
   if (pathname === '/api/auth/change-password' && method === 'POST') {

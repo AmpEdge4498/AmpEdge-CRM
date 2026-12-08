@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const {
   verifyPassword,
   hashPassword,
@@ -5,6 +6,7 @@ const {
   buildSessionCookie,
 } = require('../auth');
 const { logSecurityEvent } = require('../db');
+const { isSmtpConfigured, sendOtpEmail } = require('../mailer');
 const {
   RateLimiter,
   buildOtpAuthUri,
@@ -36,6 +38,44 @@ function sanitizeUser(user) {
     totp_enabled: Boolean(user.totp_enabled),
     last_login_at: user.last_login_at || '',
     created_at: user.created_at,
+  };
+}
+
+function hashOtpCode(otp) {
+  return crypto.createHash('sha256').update(String(otp || '').trim()).digest('hex');
+}
+
+function maskEmail(email) {
+  const [local, domain] = String(email || '').split('@');
+  if (!domain) return email;
+  const head = local.slice(0, Math.min(2, local.length));
+  return `${head}***@${domain}`;
+}
+
+async function issueEmailOtpChallenge(db, config, userRow, ip) {
+  const otp = String(crypto.randomInt(100000, 1000000));
+  const challengeToken = crypto.randomBytes(24).toString('base64url');
+  const expiresAt = Date.now() + 10 * 60 * 1000;
+
+  db.prepare('UPDATE email_otps SET consumed = 1 WHERE user_id = ? AND consumed = 0').run(userRow.id);
+  db.prepare(
+    'INSERT INTO email_otps (user_id, challenge_token, otp_hash, expires_at) VALUES (?, ?, ?, ?)'
+  ).run(userRow.id, challengeToken, hashOtpCode(otp), expiresAt);
+
+  await sendOtpEmail(config, { to: userRow.email, name: userRow.name, otp });
+  logSecurityEvent(db, {
+    userId: userRow.id,
+    email: userRow.email,
+    event: 'EMAIL_OTP_SENT',
+    ip,
+    detail: `Dispatched 6-digit login OTP to ${maskEmail(userRow.email)}.`,
+  });
+
+  return {
+    requires_email_otp: true,
+    challenge_token: challengeToken,
+    masked_email: maskEmail(userRow.email),
+    expires_in_sec: 600,
   };
 }
 
@@ -129,6 +169,17 @@ async function handleAuthRoutes(ctx) {
     }
 
     loginLimiter.reset(rateKey);
+
+    const otpSetting = db.prepare("SELECT value FROM settings WHERE key = 'require_email_otp'").get();
+    const emailOtpActive =
+      (otpSetting ? otpSetting.value !== 'false' : true) &&
+      (isSmtpConfigured(config) || typeof config.emailSender === 'function');
+
+    if (emailOtpActive) {
+      const challenge = await issueEmailOtpChallenge(db, config, row, ip);
+      return sendJson(res, 200, challenge);
+    }
+
     db.prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ?").run(row.id);
     logSecurityEvent(db, {
       userId: row.id,
@@ -146,6 +197,94 @@ async function handleAuthRoutes(ctx) {
       { user: sanitizeUser(row) },
       { 'Set-Cookie': cookie }
     );
+  }
+
+  if (pathname === '/api/auth/verify-email-otp' && method === 'POST') {
+    const body = await readJsonBody(req);
+    const challengeToken = cleanStr(body.challenge_token || '', 120);
+    const otpCode = cleanStr(body.otp_code || '', 12);
+
+    if (!challengeToken || !/^\d{6}$/.test(otpCode)) {
+      return sendError(res, 400, 'Valid challenge token and 6-digit email OTP are required');
+    }
+
+    const otpRow = db
+      .prepare('SELECT * FROM email_otps WHERE challenge_token = ? AND consumed = 0')
+      .get(challengeToken);
+
+    if (!otpRow) {
+      return sendError(res, 401, 'OTP session expired or invalid. Please sign in again.');
+    }
+    if (Date.now() > Number(otpRow.expires_at)) {
+      db.prepare('UPDATE email_otps SET consumed = 1 WHERE id = ?').run(otpRow.id);
+      return sendError(res, 401, 'Email OTP expired. Please request a new code.');
+    }
+    if (Number(otpRow.attempts) >= 5) {
+      db.prepare('UPDATE email_otps SET consumed = 1 WHERE id = ?').run(otpRow.id);
+      return sendError(res, 429, 'Too many wrong OTP attempts. Please sign in again.');
+    }
+
+    const candidateBuf = Buffer.from(hashOtpCode(otpCode), 'hex');
+    const expectedBuf = Buffer.from(otpRow.otp_hash, 'hex');
+    const matched =
+      candidateBuf.length === expectedBuf.length &&
+      crypto.timingSafeEqual(candidateBuf, expectedBuf);
+
+    const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(otpRow.user_id);
+    if (!userRow || !userRow.is_active) {
+      return sendError(res, 401, 'Account is disabled or unavailable');
+    }
+
+    if (!matched) {
+      const nextAttempts = Number(otpRow.attempts) + 1;
+      db.prepare('UPDATE email_otps SET attempts = ? WHERE id = ?').run(nextAttempts, otpRow.id);
+      logSecurityEvent(db, {
+        userId: userRow.id,
+        email: userRow.email,
+        event: 'EMAIL_OTP_FAILED',
+        ip,
+        detail: `Wrong email OTP entered (attempt ${nextAttempts}/5).`,
+      });
+      return sendError(res, 401, 'Invalid email verification code');
+    }
+
+    db.prepare('UPDATE email_otps SET consumed = 1 WHERE id = ?').run(otpRow.id);
+    db.prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ?").run(userRow.id);
+    logSecurityEvent(db, {
+      userId: userRow.id,
+      email: userRow.email,
+      event: 'LOGIN_SUCCESS',
+      ip,
+      detail: 'Authenticated with password + Email OTP.',
+    });
+
+    const token = signSessionToken(userRow, config.sessionSecret, config.sessionTtlHours);
+    const cookie = buildSessionCookie(token, req, config, false);
+    return sendJson(
+      res,
+      200,
+      { user: sanitizeUser(userRow) },
+      { 'Set-Cookie': cookie }
+    );
+  }
+
+  if (pathname === '/api/auth/resend-email-otp' && method === 'POST') {
+    const body = await readJsonBody(req);
+    const challengeToken = cleanStr(body.challenge_token || '', 120);
+    const otpRow = db
+      .prepare('SELECT * FROM email_otps WHERE challenge_token = ? AND consumed = 0')
+      .get(challengeToken);
+
+    if (!otpRow || Date.now() > Number(otpRow.expires_at)) {
+      return sendError(res, 401, 'OTP session expired. Please sign in again.');
+    }
+    const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(otpRow.user_id);
+    if (!userRow || !userRow.is_active) {
+      return sendError(res, 401, 'Account unavailable');
+    }
+
+    const challenge = await issueEmailOtpChallenge(db, config, userRow, ip);
+    return sendJson(res, 200, challenge);
   }
 
   if (pathname === '/api/auth/logout' && method === 'POST') {
@@ -294,6 +433,7 @@ async function handleAuthRoutes(ctx) {
       posture: {
         default_session_secret: defaultSecretInUse,
         https_configured: String(config.appUrl).startsWith('https://'),
+        smtp_configured: isSmtpConfigured(config) || typeof config.emailSender === 'function',
         total_active_users: Number(stats.total_users || 0),
         users_with_2fa: Number(stats.twofa_users || 0),
       },
