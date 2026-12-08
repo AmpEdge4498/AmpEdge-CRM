@@ -1,7 +1,7 @@
 // Browser-local fallback store used only when hosted on static-only GitHub Pages (*.github.io).
 // When running on the Node.js + SQLite server, api.js talks directly to the real backend APIs.
 
-const STORAGE_KEY = 'ampedge_crm_static_v3';
+const STORAGE_KEY = 'ampedge_crm_static_v4';
 const ADMIN_HASH =
   '120000:4fc5aa755a9f5a8b07f5b82311bb2f58:23cd6e214df62e9afa2933785a9fe91538c37a5ca01b039a0bdff0819588ec0d';
 

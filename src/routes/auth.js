@@ -126,48 +126,6 @@ async function handleAuthRoutes(ctx) {
       return sendError(res, 401, 'Invalid email or password');
     }
 
-    if (row.totp_enabled) {
-      if (!totpCode) {
-        return sendJson(res, 200, { requires_2fa: true });
-      }
-      let twofaOk = verifyTotpCode(row.totp_secret, totpCode);
-      let usedRecovery = false;
-      if (!twofaOk) {
-        const storedHashes = JSON.parse(row.totp_recovery_hashes || '[]');
-        const candidateHash = hashRecoveryCode(totpCode);
-        const matchIdx = storedHashes.indexOf(candidateHash);
-        if (matchIdx !== -1) {
-          storedHashes.splice(matchIdx, 1);
-          db.prepare('UPDATE users SET totp_recovery_hashes = ? WHERE id = ?').run(
-            JSON.stringify(storedHashes),
-            row.id
-          );
-          twofaOk = true;
-          usedRecovery = true;
-        }
-      }
-      if (!twofaOk) {
-        const attempts = loginLimiter.hit(rateKey);
-        logSecurityEvent(db, {
-          userId: row.id,
-          email,
-          event: '2FA_FAILED',
-          ip,
-          detail: `Invalid 2FA authenticator or recovery code (attempt ${attempts}/5).`,
-        });
-        return sendError(res, 401, 'Invalid 2FA authenticator or recovery code');
-      }
-      if (usedRecovery) {
-        logSecurityEvent(db, {
-          userId: row.id,
-          email,
-          event: '2FA_RECOVERY_USED',
-          ip,
-          detail: 'Authenticated using a one-time 2FA backup recovery code.',
-        });
-      }
-    }
-
     loginLimiter.reset(rateKey);
 
     const otpSetting = db.prepare("SELECT value FROM settings WHERE key = 'require_email_otp'").get();

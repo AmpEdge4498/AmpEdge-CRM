@@ -1,4 +1,4 @@
-import { state } from './state.js?v=3';
+import { state } from './state.js?v=4';
 
 export const STATUS_BADGE = {
   New: 'badge-blue',

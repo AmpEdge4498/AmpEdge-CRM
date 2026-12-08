@@ -1,7 +1,7 @@
-import { api } from '../api.js?v=3';
-import { esc, initials, state } from '../state.js?v=3';
-import { badgeClass } from '../schemas.js?v=3';
-import { closeModal, openModal, showToast } from '../ui.js?v=3';
+import { api } from '../api.js?v=4';
+import { esc, initials, state } from '../state.js?v=4';
+import { badgeClass } from '../schemas.js?v=4';
+import { closeModal, openModal, showToast } from '../ui.js?v=4';
 
 export async function renderSettings(container, onBrandingUpdated) {
   const isAdmin = state.user.role === 'admin';
@@ -17,7 +17,7 @@ export async function renderSettings(container, onBrandingUpdated) {
     <div class="page-header">
       <div>
         <h1 class="page-title">Workspace, Security & Subdomain Settings</h1>
-        <p class="page-subtitle">Manage AmpEdge Solution branding, 2FA security, custom fields, team permissions, and audit logs</p>
+        <p class="page-subtitle">Manage AmpEdge Solution branding, Email OTP verification, custom fields, team permissions, and audit logs</p>
       </div>
     </div>
 
@@ -58,12 +58,6 @@ export async function renderSettings(container, onBrandingUpdated) {
             <div class="form-field full">
               <label class="form-label">Company Logo URL / Path</label>
               <input class="input" name="logo_url" value="${esc(settings.logo_url || '')}" placeholder="/assets/ampedge-logo.png" ${isAdmin ? '' : 'disabled'} />
-            </div>
-            <div class="form-field full">
-              <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-                <input type="checkbox" name="require_2fa" ${settings.require_2fa ? 'checked' : ''} ${isAdmin ? '' : 'disabled'} />
-                <span class="form-label" style="margin:0">Require 2FA Authenticator for all team members</span>
-              </label>
             </div>
             <div class="form-field full">
               <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
@@ -108,21 +102,16 @@ export async function renderSettings(container, onBrandingUpdated) {
 
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">Account Security & 2FA</h3>
-          <span class="badge ${state.user.totp_enabled ? 'badge-green' : 'badge-amber'}">
-            ${state.user.totp_enabled ? '2FA Enabled' : '2FA Not Set'}
+          <h3 class="card-title">Account Security & Email OTP</h3>
+          <span class="badge ${settings.require_email_otp !== false ? 'badge-green' : 'badge-slate'}">
+            ${settings.require_email_otp !== false ? 'Email OTP Active' : 'Password Only'}
           </span>
         </div>
         <div class="card-body" style="display:flex;flex-direction:column;gap:12px">
           <div style="font-size:13px;color:var(--text-secondary)">
-            Protect <strong>${esc(state.user.email)}</strong> with an authenticator app + 8 one-time recovery codes, strong password rotation, and session revocation.
+            Protect <strong>${esc(state.user.email)}</strong> with Email OTP login verification, strong password rotation, and session revocation.
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:8px">
-            ${
-              state.user.totp_enabled
-                ? '<button class="btn btn-danger btn-sm" id="disable-2fa-btn">Disable 2FA</button>'
-                : '<button class="btn btn-primary btn-sm" id="setup-2fa-btn">Enable 2FA Authenticator</button>'
-            }
             <button class="btn btn-secondary btn-sm" id="change-pw-btn">Change Password</button>
             <button class="btn btn-danger btn-sm" id="logout-all-btn">Sign Out All Devices</button>
           </div>
@@ -192,7 +181,6 @@ export async function renderSettings(container, onBrandingUpdated) {
               <th>Member</th>
               <th>Email</th>
               <th>Role</th>
-              <th>2FA</th>
               <th>Status</th>
               ${isAdmin ? '<th>Actions</th>' : ''}
             </tr>
@@ -210,7 +198,6 @@ export async function renderSettings(container, onBrandingUpdated) {
                 </td>
                 <td>${esc(u.email)}</td>
                 <td><span class="badge badge-purple" style="text-transform:uppercase">${esc(u.role)}</span></td>
-                <td><span class="badge ${u.totp_enabled ? 'badge-green' : 'badge-slate'}">${u.totp_enabled ? 'Protected' : 'Off'}</span></td>
                 <td><span class="badge ${u.is_active ? badgeClass('Qualified') : badgeClass('Unqualified')}">${u.is_active ? 'Active' : 'Disabled'}</span></td>
                 ${
                   isAdmin
@@ -235,7 +222,7 @@ export async function renderSettings(container, onBrandingUpdated) {
         ? `<div class="card" style="margin-top:16px">
             <div class="card-header">
               <h3 class="card-title">Security Audit Log</h3>
-              <span class="badge badge-blue">2FA: ${auditData.posture.users_with_2fa}/${auditData.posture.total_active_users} active users</span>
+              <span class="badge badge-blue">Email OTP: ${settings.require_email_otp !== false ? 'Required' : 'Off'}</span>
             </div>
             <div class="table-wrap">
               <table class="data-table">
@@ -312,99 +299,11 @@ export async function renderSettings(container, onBrandingUpdated) {
     }
   };
 
-  const setup2faBtn = container.querySelector('#setup-2fa-btn');
-  if (setup2faBtn) {
-    setup2faBtn.onclick = async () => {
-      try {
-        const { secret, otpauth_uri } = await api.post('/api/auth/2fa/setup');
-        openModal({
-          title: 'Enable 2FA Authenticator',
-          submitLabel: 'Verify & Enable 2FA',
-          bodyHtml: `
-            <p style="margin-top:0;color:var(--text-secondary)">
-              Add this secret key manually in Google Authenticator, Authy, or Microsoft Authenticator, then enter the 6-digit code below.
-            </p>
-            <div style="background:var(--bg-subtle);padding:10px 12px;border-radius:8px;border:1px solid var(--border-color);margin-bottom:12px">
-              <div style="font-size:11px;color:var(--text-muted)">Secret Key (Base32)</div>
-              <code style="font-size:14px;font-weight:700;word-break:break-all">${esc(secret)}</code>
-              <div style="font-size:11px;color:var(--text-muted);margin-top:8px">URI</div>
-              <code style="font-size:11px;word-break:break-all">${esc(otpauth_uri)}</code>
-            </div>
-            <div class="form-field">
-              <label class="form-label">6-Digit Verification Code</label>
-              <input class="input" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
-            </div>
-          `,
-          onSubmit: async (payload) => {
-            try {
-              const res = await api.post('/api/auth/2fa/enable', payload);
-              state.user = res.user;
-              showToast('2FA enabled on your account');
-              closeModal();
-              if (res.recovery_codes?.length) {
-                openModal({
-                  title: 'Save Your 2FA Backup Recovery Codes',
-                  submitLabel: 'I Have Saved These Codes',
-                  bodyHtml: `
-                    <p style="margin-top:0;color:var(--text-secondary)">
-                      Store these <strong>8 one-time recovery codes</strong> safely. You can use any code at login if you lose access to your authenticator app.
-                    </p>
-                    <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;background:var(--bg-subtle);padding:12px;border-radius:8px;border:1px solid var(--border-color);font-family:var(--font-mono);font-size:13px">
-                      ${res.recovery_codes.map((c) => `<div>${esc(c)}</div>`).join('')}
-                    </div>
-                  `,
-                  onSubmit: async () => {
-                    closeModal();
-                    await renderSettings(container, onBrandingUpdated);
-                  },
-                });
-              } else {
-                await renderSettings(container, onBrandingUpdated);
-              }
-            } catch (err) {
-              showToast(err.message, 'error');
-            }
-          },
-        });
-      } catch (err) {
-        showToast(err.message, 'error');
-      }
-    };
-  }
-
-  const disable2faBtn = container.querySelector('#disable-2fa-btn');
-  if (disable2faBtn) {
-    disable2faBtn.onclick = () => {
-      openModal({
-        title: 'Disable 2FA',
-        submitLabel: 'Confirm Disable',
-        bodyHtml: `
-          <div class="form-field">
-            <label class="form-label">Confirm Password</label>
-            <input class="input" type="password" name="password" required />
-          </div>
-        `,
-        onSubmit: async (payload) => {
-          try {
-            const res = await api.post('/api/auth/2fa/disable', payload);
-            state.user = res.user;
-            showToast('2FA disabled');
-            closeModal();
-            await renderSettings(container, onBrandingUpdated);
-          } catch (err) {
-            showToast(err.message, 'error');
-          }
-        },
-      });
-    };
-  }
-
   if (isAdmin) {
     container.querySelector('#settings-form').onsubmit = async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
       const payload = Object.fromEntries(fd.entries());
-      payload.require_2fa = e.target.require_2fa.checked;
       payload.require_email_otp = e.target.require_email_otp.checked;
       payload.emailjs_config = {
         service_id: payload.emailjs_service_id || '',

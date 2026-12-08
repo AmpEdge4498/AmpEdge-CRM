@@ -206,80 +206,17 @@ test('Security controls: headers, CSRF, brute-force lockout, token rotation, TOT
     });
     assert.equal(staleMe.res.status, 401, 'Old session token must be invalidated after password change');
 
-    // 5. Enable TOTP 2FA and require 2FA code on login
-    const setup2fa = await apiFetch(baseUrl, '/api/auth/2fa/setup', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: newCookie },
-      body: JSON.stringify({}),
-    });
-    assert.equal(setup2fa.res.status, 200);
-    const secret = setup2fa.json.secret;
-    const validCode = computeHotp(decodeBase32(secret), Math.floor(Date.now() / 30000));
-
-    const enable2fa = await apiFetch(baseUrl, '/api/auth/2fa/enable', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: newCookie },
-      body: JSON.stringify({ code: validCode }),
-    });
-    assert.equal(enable2fa.res.status, 200);
-    assert.equal(enable2fa.json.user.totp_enabled, true);
-    assert.equal(enable2fa.json.recovery_codes.length, 8);
-    const recoveryCode = enable2fa.json.recovery_codes[0];
-
-    const challenge = await apiFetch(baseUrl, '/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'testadmin@example.com', password: 'StrongPass@2026!' }),
-    });
-    assert.equal(challenge.res.status, 200);
-    assert.equal(challenge.json.requires_2fa, true);
-
-    const login2fa = await apiFetch(baseUrl, '/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email: 'testadmin@example.com',
-        password: 'StrongPass@2026!',
-        totp_code: validCode,
-      }),
-    });
-    assert.equal(login2fa.res.status, 200);
-    assert.equal(login2fa.json.user.totp_enabled, true);
-
-    // One-time recovery code works once and cannot be reused
-    const loginRecovery = await apiFetch(baseUrl, '/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email: 'testadmin@example.com',
-        password: 'StrongPass@2026!',
-        totp_code: recoveryCode,
-      }),
-    });
-    assert.equal(loginRecovery.res.status, 200);
-
-    const reuseRecovery = await apiFetch(baseUrl, '/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email: 'testadmin@example.com',
-        password: 'StrongPass@2026!',
-        totp_code: recoveryCode,
-      }),
-    });
-    assert.equal(reuseRecovery.res.status, 401);
-
-    // 6. Custom fields + require_2fa settings
+    // 5. Custom fields + require_email_otp settings
     const updSettings = await apiFetch(baseUrl, '/api/settings', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Cookie: newCookie },
       body: JSON.stringify({
-        require_2fa: true,
+        require_email_otp: true,
         custom_fields: [{ entity: 'leads', label: 'GSTIN', type: 'text' }],
       }),
     });
     assert.equal(updSettings.res.status, 200);
-    assert.equal(updSettings.json.settings.require_2fa, true);
+    assert.equal(updSettings.json.settings.require_email_otp, true);
     assert.equal(updSettings.json.settings.custom_fields[0].key, 'gstin');
 
     const leadWithCustom = await apiFetch(baseUrl, '/api/leads', {
@@ -290,7 +227,7 @@ test('Security controls: headers, CSRF, brute-force lockout, token rotation, TOT
     assert.equal(leadWithCustom.res.status, 201);
     assert.match(leadWithCustom.json.item.custom_fields_json, /27AAACR5055K1Z7/);
 
-    // 7. Audit logs capture security events
+    // 6. Audit logs capture security events
     const audit = await apiFetch(baseUrl, '/api/security/audit-logs', {
       headers: { Cookie: newCookie },
     });
@@ -298,8 +235,6 @@ test('Security controls: headers, CSRF, brute-force lockout, token rotation, TOT
     const events = audit.json.logs.map((l) => l.event);
     assert.ok(events.includes('LOGIN_LOCKED'));
     assert.ok(events.includes('PASSWORD_CHANGED'));
-    assert.ok(events.includes('2FA_ENABLED'));
-    assert.ok(events.includes('2FA_RECOVERY_USED'));
     assert.ok(events.includes('SETTINGS_UPDATED'));
   } finally {
     db.close();

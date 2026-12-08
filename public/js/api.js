@@ -1,4 +1,4 @@
-import { handleLocalRequest, isStaticPagesHost } from './local-backend.js?v=3';
+import { handleLocalRequest, isStaticPagesHost } from './local-backend.js?v=4';
 
 async function request(method, path, body = undefined) {
   if (isStaticPagesHost()) {
